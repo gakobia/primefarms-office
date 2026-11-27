@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Primefarms HQ</title>
+<meta name="theme-color" content="#f1f2f4">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Primefarms HQ">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<img id="bg" src="img/office.webp" alt="" decoding="async">
+<canvas id="scene"></canvas>
+<div id="badges"></div>
+
+<header id="bar">
+  <div class="brand"><img src="img/brand/mark-dark.png" alt="" class="logo-mark">Primefarms <span class="hq">HQ</span></div>
+  <div id="summary"></div>
+  <span id="conn" class="conn off" title="კავშირი"></span>
+  <button id="btnList" class="ui" aria-label="სია">☰</button>
+  <button id="btnCfg" class="ui" aria-label="პარამეტრები">⚙</button>
+</header>
+<div id="alert" hidden></div>
+<aside id="dock">
+  <div id="tabs">
+    <button data-tab="tasks" class="on">დღის თასქები <b id="tcount"></b></button>
+    <button data-tab="agents">აგენტები</button>
+  </div>
+  <form id="taddForm" autocomplete="off"><input id="taddInput" type="text" placeholder="+ ახალი თასქი დღეს…" enterkeyhint="done"></form>
+  <section id="tasks"></section>
+  <section id="list" hidden></section>
+</aside>
+<div id="picker" hidden></div>
+
+<div id="setup" hidden>
+  <form id="setupForm" autocomplete="off">
+    <h2>Primefarms HQ</h2>
+    <p>ჩაწერე რელეის ტოპიკი. ის ინახება მხოლოდ ამ მოწყობილობაზე.</p>
+    <input id="topicInput" type="password" placeholder="ტოპიკი" spellcheck="false" autocapitalize="off">
+    <input id="relayInput" type="url" placeholder="რელეის მისამართი" spellcheck="false" autocapitalize="off">
+    <details style="margin-bottom:10px"><summary style="font-size:13px;color:#66736c;cursor:pointer">Todoist (არასავალდებულო)</summary>
+    <input id="tdInput" type="password" placeholder="Todoist API ტოკენი" spellcheck="false" autocapitalize="off" style="margin-top:8px">
+    <input id="tdFilterInput" type="text" placeholder="ფილტრი: today | overdue" spellcheck="false" autocapitalize="off"></details>
+    <div class="row">
+      <button type="submit" class="primary">შენახვა</button>
+      <button type="button" id="btnDemo">დემო</button>
+      <button type="button" id="btnClose">დახურვა</button>
+    </div>
+  </form>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

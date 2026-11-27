@@ -1,0 +1,12 @@
+{
+  "topic": {
+    "type": "textbox",
+    "text": "Relay topic",
+    "value": ""
+  },
+  "relay": {
+    "type": "textbox",
+    "text": "Relay URL",
+    "value": "https://relay.0xcodila.com"
+  }
+}

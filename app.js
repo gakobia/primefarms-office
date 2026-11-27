@@ -1,0 +1,1348 @@
+/* Primefarms HQ - 3D virtual office.
+ * Static page: three.js (lib/three.min.js) + this file. No build step.
+ * The relay topic is never stored in code: it comes from the URL #hash,
+ * the setup form, or Lively properties, and is kept in localStorage.
+ */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------- config
+  var DEFAULT_RELAY = 'https://relay.0xcodila.com';
+  var STALE_MS = 20 * 60 * 1000;          // silent "working" -> idle
+  var FONT = '"Noto Sans Georgian","Segoe UI","Sylfaen",sans-serif';
+  var KNOWN = {
+    'Liverbird':         { color: '#14C16F', role: 'Ops',       shape: 'drop' },
+    'Tommy':             { color: '#1E86FC', role: 'SEO',       shape: 'bubble' },
+    'Primefarms ERP':    { color: '#F59312', role: 'ERP',       shape: 'hexagon' },
+    'პირადი ფინანსისტი': { color: '#8F59F9', role: 'ფინანსები', shape: 'pill' },
+    'Claude Code':       { color: '#D97757', role: 'კოდი',      shape: 'block' }
+  };
+  var PALETTE = ['#14C16F', '#1E86FC', '#F59312', '#8F59F9', '#D97757', '#E84A8A', '#2BB3B1', '#C9B03A'];
+  var STATUS_LABEL = { working: 'მუშაობს', idle: 'ისვენებს', waiting_user: 'გელოდება', done: 'დაასრულა', error: 'შეცდომა' };
+  var STATUS_COLOR = { working: '#14C16F', idle: '#7d8b85', waiting_user: '#FFA41C', done: '#5fb3ff', error: '#FF4D4F' };
+  var WAIT = 0xffa41c, ERR = 0xff4d4f;
+
+  var params = new URLSearchParams(location.search);
+  if (params.get('wallpaper') === '1') document.body.classList.add('wallpaper');
+
+  function store(k, v) {
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+    } catch (e) { /* storage blocked */ }
+    return null;
+  }
+  function validTopic(t) { return /^[A-Za-z0-9_-]{4,64}$/.test(t); }
+
+  var relayBase = (params.get('relay') || store('pf_relay') || DEFAULT_RELAY).replace(/\/+$/, '');
+  if (params.get('relay')) store('pf_relay', relayBase);
+
+  function topicFromHash() {
+    var h = '';
+    try { h = decodeURIComponent(location.hash.replace(/^#/, '')).trim(); } catch (e) {}
+    if (h === 'demo') return 'demo';
+    if (validTopic(h)) { store('pf_topic', h); return h; }
+    return null;
+  }
+  var topic = topicFromHash() || store('pf_topic') || '';
+
+  // ----------------------------------------------------------------- state
+  var bots = new Map();       // name -> bot
+  var roster = null;          // ordered names from relay, if sent
+  var connState = 'off';
+
+  function ensureBot(name) {
+    var b = bots.get(name);
+    if (!b) {
+      var k = KNOWN[name] || {};
+      b = {
+        name: name, color: k.color || PALETTE[bots.size % PALETTE.length],
+        shape: k.shape || 'pill', role: k.role || '', group: '',
+        chat: null, status: 'idle', step: '', time: 0, eff: 'idle', vis: null
+      };
+      bots.set(name, b);
+    }
+    return b;
+  }
+  function effStatus(b, now) {
+    if (b.status === 'working' && b.time && now - b.time > STALE_MS) return 'idle';
+    return b.status;
+  }
+  function orderedBots() {
+    var list = Array.from(bots.values());
+    if (roster) list.sort(function (a, b) {
+      var ia = roster.indexOf(a.name), ib = roster.indexOf(b.name);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    return list;
+  }
+
+  function handleMessage(raw, time, msgId) {
+    var d;
+    try { d = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
+    if (!d || typeof d !== 'object') return;
+    var t = time ? time * 1000 : Date.now();
+    if (d.task || typeof d.task_add === 'string' || Array.isArray(d.tasks)) { if (applyTaskMsg(d, msgId, t)) rebuildTasks(); }
+    if (Array.isArray(d.roster)) {
+      roster = d.roster.map(String);
+      roster.forEach(ensureBot);
+      Array.from(bots.keys()).forEach(function (n) { if (roster.indexOf(n) < 0) removeBot(n); });
+    }
+    if (d.looks && typeof d.looks === 'object') {
+      Object.keys(d.looks).forEach(function (n) {
+        var l = d.looks[n] || {}, b = ensureBot(n);
+        if (/^#[0-9a-f]{3,8}$/i.test(l.color || '')) b.color = l.color;
+        if (l.shape) b.shape = String(l.shape);
+      });
+    }
+    if (d.groups && typeof d.groups === 'object') {
+      Object.keys(d.groups).forEach(function (n) { ensureBot(n).group = String(d.groups[n]); });
+    }
+    if (d.chat && typeof d.chat === 'object') {
+      Object.keys(d.chat).forEach(function (n) { ensureBot(n).chat = String(d.chat[n]); });
+    }
+    if (d.bot) {
+      var name = String(d.bot);
+      if (roster && roster.indexOf(name) < 0) roster.push(name);
+      var b = ensureBot(name);
+      if (STATUS_LABEL[d.status]) b.status = d.status;
+      if (d.step != null) b.step = String(d.step).slice(0, 120);
+      b.time = t;
+    }
+  }
+
+  // ----------------------------------------------------------------- three
+  var canvas = document.getElementById('scene');
+  var isMobile = /iPhone|iPad|Android/i.test(navigator.userAgent);
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 2 : 1.5));
+  renderer.setClearColor(0x000000, 0);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  var scene = new THREE.Scene();
+  var camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
+  scene.add(new THREE.HemisphereLight(0xfff7ee, 0x8c7a64, 1.35));
+  var sun = new THREE.DirectionalLight(0xfff0dc, 1.5);
+  sun.position.set(-7, 16, 9);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+  (function (c) { c.left = -13; c.right = 13; c.top = 13; c.bottom = -13; c.near = 1; c.far = 45; })(sun.shadow.camera);
+  sun.shadow.bias = -0.0006; sun.shadow.radius = 3;
+  scene.add(sun);
+
+  var matCache = {};
+  function mat(color, opts) {
+    var key = color + JSON.stringify(opts || {});
+    if (!matCache[key]) matCache[key] = new THREE.MeshLambertMaterial(Object.assign({ color: color }, opts || {}));
+    return matCache[key];
+  }
+  function shade(m, cast, receive) { m.castShadow = cast !== false; m.receiveShadow = receive !== false; return m; }
+  function box(w, h, d, color, x, y, z, parent) {
+    var m = shade(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color)));
+    m.position.set(x, y, z);
+    (parent || scene).add(m);
+    return m;
+  }
+  function cyl(rt, rb, h, color, x, y, z, parent, seg) {
+    var m = shade(new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg || 20), mat(color)));
+    m.position.set(x, y, z);
+    (parent || scene).add(m);
+    return m;
+  }
+  function glowTexture(inner, outer) {
+    var c = document.createElement('canvas'); c.width = c.height = 128;
+    var g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, inner); gr.addColorStop(1, outer);
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+
+  // room: floor x -6..6, z -8..8; solid wall at z=-8, glass wall at x=+6
+  var ROOM_H = 3.6;
+  // soft shadow of the whole room on the background
+  var ground = new THREE.Mesh(new THREE.PlaneGeometry(34, 38),
+    new THREE.MeshBasicMaterial({ map: glowTexture('rgba(0,0,0,0.28)', 'rgba(0,0,0,0)'), transparent: true, depthWrite: false }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(1.2, -0.62, 1.2); scene.add(ground);
+  box(12.5, 0.5, 16.5, '#f1f1f1', 0, -0.33, 0);                 // white slab
+  box(12.5, 0.08, 16.5, '#3c3c3c', 0, -0.06, 0);                // dark rim
+  var floor = box(12.2, 0.06, 16.2, '#c9ad88', 0, -0.01, 0);    // warm floor
+  floor.castShadow = false;
+  box(12.4, ROOM_H, 0.22, '#e9e1d6', 0, ROOM_H / 2, -8.15);    // back wall
+  box(12.4, 0.14, 0.24, '#d9d0c4', 0, 0.07, -8.0);              // skirting
+
+  // glass wall (navy panels + black mullions)
+  for (var gz = -8; gz <= 8.01; gz += 2) {
+    box(0.14, ROOM_H, 0.12, '#151515', 6.12, ROOM_H / 2, gz);
+    if (gz < 8) {
+      var pane = new THREE.Mesh(new THREE.BoxGeometry(0.05, ROOM_H - 0.2, 1.88),
+        new THREE.MeshLambertMaterial({ color: 0x1c2b6b, emissive: 0x0b1440 }));
+      pane.position.set(6.12, ROOM_H / 2, gz + 1); scene.add(pane);
+    }
+  }
+  box(0.16, 0.12, 16.2, '#151515', 6.12, ROOM_H, 0);
+  box(0.16, 0.12, 16.2, '#151515', 6.12, 0.06, 0);
+
+  // radiator + whiteboard on the back wall
+  for (var rx = -5.5; rx <= -4.7; rx += 0.16) box(0.1, 1.6, 0.1, '#4a4f57', rx, 1.25, -7.95);
+  var wbCanvas = document.createElement('canvas'); wbCanvas.width = 512; wbCanvas.height = 300;
+  (function (g) {
+    g.fillStyle = '#fbfbfb'; g.fillRect(0, 0, 512, 300);
+    var cols = ['#14C16F', '#1E86FC', '#F59312', '#8F59F9', '#D97757'];
+    for (var c = 0; c < 4; c++) {
+      g.fillStyle = '#d6d9de'; g.fillRect(24 + c * 122, 28, 104, 10);
+      for (var r = 0; r < 4; r++) {
+        if ((c + r) % 3 === 2) continue;
+        g.fillStyle = cols[(c + r) % cols.length]; g.globalAlpha = 0.85;
+        g.fillRect(24 + c * 122, 56 + r * 56, 104, 40); g.globalAlpha = 1;
+      }
+    }
+  })(wbCanvas.getContext('2d'));
+  var wbTex = new THREE.CanvasTexture(wbCanvas); wbTex.colorSpace = THREE.SRGBColorSpace;
+  box(3.0, 1.8, 0.06, '#9aa0a6', -2.6, 1.95, -7.99);
+  var wb = new THREE.Mesh(new THREE.PlaneGeometry(2.85, 1.65), new THREE.MeshLambertMaterial({ map: wbTex }));
+  wb.position.set(-2.6, 1.95, -7.95); scene.add(wb);
+
+  // status board = big dark TV on the back wall (canvas texture)
+  var boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 1600; boardCanvas.height = 820;
+  var boardTex = new THREE.CanvasTexture(boardCanvas);
+  boardTex.colorSpace = THREE.SRGBColorSpace;
+  boardTex.anisotropy = 4;
+  var BOARD_W = 6.2, BOARD_H = 6.2 * 820 / 1600;
+  box(BOARD_W + 0.18, BOARD_H + 0.18, 0.1, '#0c0c0c', 2.55, 2.05, -7.96);
+  var board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_W, BOARD_H), new THREE.MeshBasicMaterial({ map: boardTex }));
+  board.position.set(2.55, 2.05, -7.9);
+  scene.add(board);
+
+  // long white tables with poufs and laptops
+  var TABLES = [-2.7, 1.5];
+  var SEAT_Z = [-6.2, -4.2, -2.2, -0.2];
+  var lightPool = glowTexture('rgba(255,210,140,0.28)', 'rgba(255,210,140,0)');
+  var poolMat = new THREE.MeshBasicMaterial({ map: lightPool, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  TABLES.forEach(function (tx) {
+    box(1.5, 0.07, 8.4, '#f4f1ec', tx, 0.76, -3.2);
+    [-7.1, 0.7].forEach(function (lz) {
+      [-0.6, 0.6].forEach(function (lx) { box(0.06, 0.74, 0.06, '#1b1b1b', tx + lx, 0.37, lz); });
+    });
+    [-5.2, -1.2].forEach(function (pz) {
+      // pendant lamp + warm light pool
+      var lamp = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.26, 16, 1, true), mat('#111111', { side: THREE.DoubleSide }));
+      lamp.position.set(tx, 3.05, pz); scene.add(lamp);
+      var bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2b0 }));
+      bulb.position.set(tx, 2.93, pz); scene.add(bulb);
+      var pool = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), poolMat);
+      pool.rotation.x = -Math.PI / 2; pool.position.set(tx, 0.805, pz); scene.add(pool);
+      var pool2 = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 4.6), poolMat);
+      pool2.rotation.x = -Math.PI / 2; pool2.position.set(tx, 0.03, pz); scene.add(pool2);
+    });
+  });
+
+  // seat slots: east side of both tables first (faces the camera), then west
+  var SLOTS = [];
+  [1, -1].forEach(function (s) {
+    TABLES.forEach(function (tx) {
+      SEAT_Z.forEach(function (z) { SLOTS.push({ tx: tx, s: s, z: z }); });
+    });
+  });
+  var screenGlowTex = glowTexture('rgba(255,255,255,0.85)', 'rgba(255,255,255,0)');
+  SLOTS.forEach(function (sl) {
+    sl.sx = sl.tx + sl.s * 1.02; sl.sz = sl.z;
+    sl.bx = sl.tx + sl.s * 1.24;               // where the agent sits (clear of the table edge)
+    sl.ry = -sl.s * Math.PI / 2;
+    cyl(0.27, 0.29, 0.42, '#e2e0dc', sl.sx, 0.21, sl.sz);                 // pouf
+    var lap = new THREE.Group();
+    box(0.52, 0.025, 0.36, '#2f3237', 0, 0, 0, lap);
+    var lid = new THREE.Group();
+    box(0.52, 0.34, 0.02, '#2f3237', 0, 0.17, 0, lid);
+    var scr = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.28), new THREE.MeshBasicMaterial({ color: 0x3a3f47 }));
+    scr.position.set(0, 0.17, 0.012); lid.add(scr);
+    lid.position.set(0, 0.01, -0.18); lid.rotation.x = -0.25; lap.add(lid);
+    lap.position.set(sl.tx + sl.s * 0.36, 0.81, sl.z);
+    lap.rotation.y = sl.s * Math.PI / 2;
+    scene.add(lap);
+    sl.screen = scr;
+    var gl = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshBasicMaterial({
+      map: screenGlowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    gl.rotation.x = -Math.PI / 2; gl.position.set(sl.tx + sl.s * 0.15, 0.808, sl.z); gl.visible = false; gl.renderOrder = 3;
+    scene.add(gl);
+    sl.glow = gl;
+  });
+
+  // kitchen counter along the glass wall + stools
+  box(0.95, 0.95, 4.4, '#f3f3f1', 5.35, 0.475, 1.4);
+  box(1.05, 0.06, 4.5, '#e6dccd', 5.35, 0.98, 1.4);
+  box(0.3, 0.3, 0.3, '#1b1b1b', 5.35, 1.16, -0.4);                         // coffee machine
+  [-0.1, 1.4, 2.9].forEach(function (z) {
+    cyl(0.2, 0.2, 0.06, '#1b1b1b', 4.45, 0.72, z);
+    cyl(0.03, 0.03, 0.7, '#1b1b1b', 4.45, 0.36, z, null, 8);
+    cyl(0.16, 0.16, 0.02, '#1b1b1b', 4.45, 0.02, z);
+  });
+
+  // lounge: dark round rug, light sofa, black armchairs, round table
+  var rug = new THREE.Mesh(new THREE.CircleGeometry(2.5, 40), mat('#4b4744'));
+  rug.rotation.x = -Math.PI / 2; rug.position.set(0.9, 0.025, 5.4); rug.receiveShadow = true; scene.add(rug);
+  (function () {
+    var g = new THREE.Group();
+    box(1.0, 0.4, 3.2, '#d7d5d1', 0, 0.3, 0, g);         // seat
+    box(0.3, 0.75, 3.2, '#cfcdc8', 0.4, 0.55, 0, g);     // back
+    box(1.0, 0.55, 0.25, '#cfcdc8', 0, 0.38, -1.65, g);  // arms
+    box(1.0, 0.55, 0.25, '#cfcdc8', 0, 0.38, 1.65, g);
+    g.position.set(3.0, 0, 5.4); scene.add(g);
+  })();
+  function armchair(x, z, rotY) {
+    var g = new THREE.Group();
+    box(0.95, 0.42, 0.9, '#1d1d1f', 0, 0.26, 0, g);
+    box(0.95, 0.7, 0.22, '#1d1d1f', 0, 0.55, -0.42, g);
+    box(0.18, 0.55, 0.9, '#1d1d1f', -0.47, 0.34, 0, g);
+    box(0.18, 0.55, 0.9, '#1d1d1f', 0.47, 0.34, 0, g);
+    g.position.set(x, 0, z); g.rotation.y = rotY; scene.add(g);
+  }
+  armchair(-0.7, 4.6, Math.PI / 2);
+  armchair(0.4, 7.2, Math.PI);
+  cyl(0.6, 0.6, 0.05, '#d9cbb6', 1.0, 0.5, 5.4);
+  cyl(0.06, 0.06, 0.48, '#3a3a3a', 1.0, 0.25, 5.4, null, 8);
+
+  // plants
+  function plant(x, z, s) {
+    s = s || 1;
+    cyl(0.32 * s, 0.26 * s, 0.6 * s, '#8a97a3', x, 0.3 * s, z);
+    cyl(0.025, 0.025, 0.8 * s, '#5b4632', x, 0.9 * s, z, null, 6);
+    var leaf = mat('#2e6b3a', { flatShading: true });
+    [[0, 1.5, 0, 0.42], [0.25, 1.3, 0.15, 0.32], [-0.22, 1.32, -0.12, 0.34], [0.05, 1.78, -0.08, 0.3]].forEach(function (p) {
+      var m = shade(new THREE.Mesh(new THREE.IcosahedronGeometry(p[3] * s, 0), leaf));
+      m.position.set(x + p[0] * s, p[1] * s, z + p[2] * s); scene.add(m);
+    });
+  }
+  plant(-5.3, -7.3); plant(5.3, -7.2); plant(5.2, 4.3, 1.15); plant(-5.3, 7.2, 0.9);
+
+  // glass display case (front right corner)
+  (function () {
+    var g = new THREE.Group(), fr = '#141414';
+    box(1.3, 0.12, 1.3, fr, 0, 0.06, 0, g);
+    var base = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.04, 1.2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    base.position.y = 0.14; g.add(base);
+    [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]].forEach(function (p) { box(0.05, 2.0, 0.05, fr, p[0], 1.08, p[1], g); });
+    box(1.3, 0.1, 1.3, fr, 0, 2.1, 0, g);
+    var glass = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.9, 1.18),
+      new THREE.MeshLambertMaterial({ color: 0xdfeef5, transparent: true, opacity: 0.18, depthWrite: false }));
+    glass.position.y = 1.1; g.add(glass);
+    g.position.set(5.0, 0, 7.1); scene.add(g);
+  })();
+
+  var LOUNGE_SEATS = [
+    { x: 2.7, z: 4.45, ry: -Math.PI / 2, y: 0.5 }, { x: 2.7, z: 5.4, ry: -Math.PI / 2, y: 0.5 }, { x: 2.7, z: 6.35, ry: -Math.PI / 2, y: 0.5 },
+    { x: -0.62, z: 4.6, ry: Math.PI / 2, y: 0.47 }, { x: 0.4, z: 7.08, ry: Math.PI, y: 0.47 }
+  ];
+
+  var STATIC = scene.children.slice();   // everything built so far is static furniture
+
+  // ------------------------------------------------------------- bot looks
+  // Jelly-blob agents: a deformed sphere per shape, glossy, two white oval eyes.
+  function sgn(v, e) { return Math.sign(v) * Math.pow(Math.abs(v), e); }
+  function blobGeometry(shape) {
+    var g = new THREE.SphereGeometry(1, 48, 32), pos = g.attributes.position, v = new THREE.Vector3();
+    for (var i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      var x = v.x, y = v.y, z = v.z;
+      switch (shape) {
+        case 'drop': {                       // soft gumdrop with a rounded peak
+          var t = Math.max(0, y);
+          x *= 1 - 0.6 * Math.pow(t, 1.4); z *= 1 - 0.6 * Math.pow(t, 1.4);
+          x = sgn(x, 0.9); z = sgn(z, 0.9);
+          x *= 0.46; z *= 0.42; y = y * 0.5;
+          x += 0.08 * Math.max(0, y) ;       // slight lean
+          break;
+        }
+        case 'bubble': {                     // bean / two-lobed jelly
+          x = sgn(x, 0.85) * 0.5; z = sgn(z, 0.85) * 0.4; y = sgn(y, 0.85) * 0.4;
+          if (y > 0) y -= 0.11 * Math.exp(-Math.pow(x / 0.16, 2)) * Math.min(1, y / 0.25);
+          break;
+        }
+        case 'hexagon': {                    // rounded hex prism
+          var a = Math.atan2(z, x), seg = Math.PI / 3;
+          var rh = Math.cos(seg / 2) / Math.cos(((a % seg) + seg) % seg - seg / 2);
+          var k = 0.55 + 0.45 * rh;
+          x *= k; z *= k; y = sgn(y, 0.45);
+          x *= 0.44; z *= 0.44; y *= 0.36;
+          break;
+        }
+        case 'block': {                      // rounded cube, a little taller
+          x = sgn(x, 0.42) * 0.4; z = sgn(z, 0.42) * 0.38; y = sgn(y, 0.42) * 0.4;
+          break;
+        }
+        default: {                           // pill lying sideways
+          x = sgn(x, 0.7) * 0.5; y = sgn(y, 0.95) * 0.34; z = sgn(z, 0.95) * 0.34;
+        }
+      }
+      pos.setXYZ(i, x * 1.2, y * 1.2, z * 1.2);
+    }
+    g.computeVertexNormals(); g.computeBoundingBox();
+    g.translate(0, -g.boundingBox.min.y, 0);     // stand on y = 0
+    g.computeBoundingBox();
+    return g;
+  }
+  var _ray = new THREE.Raycaster(), _o = new THREE.Vector3(), _d = new THREE.Vector3(0, 0, -1);
+  function frontZ(mesh, ex, ey) {
+    _ray.set(_o.set(ex, ey, 5), _d);
+    var hit = _ray.intersectObject(mesh, false)[0];
+    return hit ? hit.point.z : 0.4;
+  }
+  var eyeGeo = new THREE.SphereGeometry(0.1, 16, 12), eyeMat = new THREE.MeshBasicMaterial({ color: 0xf4f4f4 });
+  function bodyFor(shape, color) {
+    var g = new THREE.Group();
+    var geo = blobGeometry(shape);
+    var m = new THREE.MeshPhongMaterial({ color: color, shininess: 110, specular: 0x777777 });
+    var mesh = shade(new THREE.Mesh(geo, m), true, false);
+    g.add(mesh);
+    var h = geo.boundingBox.max.y, ey = h * 0.6;
+    [-0.14, 0.14].forEach(function (ex) {
+      var e = new THREE.Mesh(eyeGeo, eyeMat);
+      e.scale.set(0.5, 1.1, 0.35);
+      e.position.set(ex, ey, frontZ(mesh, ex, ey) + 0.01);
+      g.add(e);
+    });
+    g.userData.h = h;
+    return g;
+  }
+
+  // status bubbles above heads: ? (needs you), ! (error), ... (idle, 3 frames), check (done)
+  function iconTexture(bg, fg, text, dots) {
+    var c = document.createElement('canvas'); c.width = c.height = 128;
+    var g = c.getContext('2d');
+    g.fillStyle = 'rgba(0,0,0,0.18)'; roundRect(g, 14, 18, 104, 84, 30); g.fill();
+    g.fillStyle = bg; roundRect(g, 10, 10, 108, 84, 30); g.fill();
+    g.beginPath(); g.moveTo(52, 92); g.lineTo(64, 116); g.lineTo(76, 92); g.closePath(); g.fill();
+    g.fillStyle = fg;
+    if (dots != null) {
+      for (var i = 0; i < 3; i++) { g.globalAlpha = i <= dots ? 1 : 0.25; g.beginPath(); g.arc(40 + i * 24, 53, 9, 0, Math.PI * 2); g.fill(); }
+      g.globalAlpha = 1;
+    } else {
+      g.font = '800 66px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 64, 56);
+    }
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  var ICONS = {
+    waiting_user: iconTexture('#FFA41C', '#ffffff', '?'),
+    error: iconTexture('#FF4D4F', '#ffffff', '!'),
+    done: iconTexture('#14C16F', '#ffffff', '✓'),
+    dots: [0, 1, 2].map(function (k) { return iconTexture('#ffffff', '#7d8b85', '', k); })
+  };
+
+  var shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18, depthWrite: false });
+  var badgesEl = document.getElementById('badges');
+
+  function buildVisual(b) {
+    var root = new THREE.Group();
+    var body = bodyFor(b.shape, b.color);
+    root.add(body);
+    var sh = new THREE.Mesh(new THREE.CircleGeometry(0.42, 20), shadowMat);
+    sh.rotation.x = -Math.PI / 2; sh.position.y = 0.02;
+    root.add(sh);
+    // attention marker (waiting_user / error)
+    var markMat = new THREE.SpriteMaterial({ map: ICONS.dots[2], depthTest: false });
+    var mark = new THREE.Sprite(markMat);
+    mark.scale.set(0.72, 0.72, 1); mark.renderOrder = 4;
+    mark.position.y = body.userData.h + 0.42; mark.visible = false; body.add(mark);
+    // little hands that type on the laptop while working
+    var handMat = new THREE.MeshPhongMaterial({ color: new THREE.Color(b.color).multiplyScalar(0.85), shininess: 90 });
+    var hands = [-0.22, 0.22].map(function (hx) {
+      var hm = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 10), handMat);
+      hm.scale.set(1, 0.7, 1.2);
+      hm.position.set(hx, 0.43, frontZ(body.children[0], hx * 0.8, 0.35) + 0.06);
+      hm.visible = false; hm.renderOrder = 2; body.add(hm);
+      return hm;
+    });
+    var ringMat = new THREE.MeshBasicMaterial({ color: WAIT, transparent: true, opacity: 0.7, depthWrite: false });
+    var ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 32), ringMat);
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; ring.visible = false;
+    ring.renderOrder = 2;
+    root.traverse(function (o) { o.renderOrder = 2; });
+    scene.add(ring);
+    scene.add(root);
+
+    var el = document.createElement('div');
+    el.className = 'badge';
+    el.innerHTML = '<div class="n"><i></i><span></span></div><div class="s"></div>';
+    badgesEl.appendChild(el);
+    el.addEventListener('click', function () {
+      if (b.chat && /^(https?|grokbot):\/\//i.test(b.chat)) window.location.href = b.chat;
+    });
+
+    root.position.set(SLOTS[0].sx, 0, SLOTS[0].sz);
+    b.vis = {
+      root: root, body: body, mark: mark, markMat: markMat, hands: hands, kind: '', ring: ring, ringMat: ringMat, el: el,
+      key: b.shape + b.color, pos: root.position.clone(), target: new THREE.Vector3(), ry: 0, targetRy: 0, sit: 0, placed: false, h: body.userData.h
+    };
+  }
+  function disposeVisual(v) {
+    scene.remove(v.root); scene.remove(v.ring);
+    v.root.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
+    v.ring.geometry.dispose();
+    v.el.remove();
+  }
+  function removeBot(name) {
+    var b = bots.get(name);
+    if (b && b.vis) disposeVisual(b.vis);
+    bots.delete(name);
+  }
+
+  // ---------------------------------------------------------- sync visuals
+  var camAz = 0;
+  function refreshAll() {
+    var now = Date.now();
+    var list = orderedBots();
+    var seat = 0;
+    list.forEach(function (b, i) {
+      b.eff = effStatus(b, now);
+      if (b.vis && b.vis.key !== b.shape + b.color) {
+        var old = b.vis; disposeVisual(old); b.vis = null;
+        buildVisual(b);
+        b.vis.root.position.copy(old.root.position); b.vis.placed = old.placed;
+      }
+      if (!b.vis) buildVisual(b);
+      var v = b.vis, desk = SLOTS[Math.min(i, SLOTS.length - 1)];
+      var atDesk = b.eff === 'working' || b.eff === 'waiting_user' || b.eff === 'error';
+      if (atDesk) {
+        v.target.set(desk.bx, 0, desk.sz);
+        v.targetRy = desk.ry;               // face the laptop
+        v.sit = 0.42;                       // pouf height
+        if (b.eff === 'waiting_user') v.targetRy = camAz;   // turn to the viewer
+      } else {
+        var s = LOUNGE_SEATS[seat];
+        if (s) { v.target.set(s.x, 0, s.z); v.targetRy = s.ry; v.sit = s.y; }
+        else { var k = seat - LOUNGE_SEATS.length; v.target.set(-0.4 + (k % 4) * 1.1, 0, 2.2 + Math.floor(k / 4) * 1.0); v.targetRy = camAz; v.sit = 0; }
+        seat++;
+      }
+      if (!v.placed) { v.root.position.copy(v.target); v.root.rotation.y = v.targetRy; v.placed = true; }
+      // desk screen
+      var col = 0x3a3f47;
+      if (b.eff === 'working') col = new THREE.Color(b.color).lerp(new THREE.Color(0xffffff), 0.3).getHex();
+      else if (b.eff === 'waiting_user') col = WAIT;
+      else if (b.eff === 'error') col = ERR;
+      desk.screen.material.color.setHex(col);
+      desk.screen.visible = !baked || col !== 0x3a3f47;
+      desk.glow.visible = col !== 0x3a3f47; desk.glow.material.color.setHex(col);
+      // status bubble + typing hands
+      var attn = b.eff === 'waiting_user' || b.eff === 'error';
+      v.kind = b.eff === 'working' ? 'typing' : b.eff === 'done' ? 'done' : attn ? b.eff : 'dots';
+      v.mark.visible = v.kind !== 'typing';
+      if (v.kind !== 'typing' && v.kind !== 'dots') v.markMat.map = ICONS[v.kind];
+      v.ring.visible = attn;
+      v.ringMat.color.setHex(b.eff === 'error' ? ERR : WAIT);
+      // badge
+      v.el.className = 'badge ' + b.eff;
+      v.el.style.setProperty('--c', b.color);
+      v.el.style.setProperty('--sc', STATUS_COLOR[b.eff] || '#888');
+      var tc = tasksFor(b.name);
+      v.el.querySelector('.n span').innerHTML = esc(b.name) + (tc ? ' <span class="tcnt">· ' + tc + ' თასქი</span>' : '');
+      v.el.querySelector('.s').textContent = b.step || STATUS_LABEL[b.eff];
+      v.el.title = b.name + ' — ' + STATUS_LABEL[b.eff] + (b.step ? ': ' + b.step : '');
+      v.el.style.cursor = b.chat ? 'pointer' : 'default';
+    });
+    // free desks not used
+    for (var d = list.length; d < SLOTS.length; d++) { SLOTS[d].screen.material.color.setHex(0x3a3f47); SLOTS[d].screen.visible = !baked; SLOTS[d].glow.visible = false; }
+    drawBoard();
+    renderUI();
+    requestRender();
+  }
+
+  // ----------------------------------------------------------------- board
+  function fit(g, text, maxW) {
+    if (g.measureText(text).width <= maxW) return text;
+    while (text.length > 1 && g.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+    return text + '…';
+  }
+  function hhmm(d) { return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function drawBoard() {
+    var g = boardCanvas.getContext('2d'), W = boardCanvas.width, H = boardCanvas.height;
+    var list = orderedBots();
+    g.fillStyle = '#132a26'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#B0E38A'; g.fillRect(0, 0, W, 10);
+    g.textBaseline = 'alphabetic';
+    g.fillStyle = '#ffffff'; g.font = '700 66px ' + FONT;
+    g.fillText('Primefarms', 56, 98);
+    var pw = g.measureText('Primefarms ').width;
+    g.fillStyle = '#F9F871'; g.fillText('HQ', 56 + pw, 98);
+    g.font = '500 40px ' + FONT; g.fillStyle = '#9fc7b2'; g.textAlign = 'right';
+    g.fillText(hhmm(new Date()) + (topic === 'demo' ? '  · დემო' : ''), W - 56, 96);
+    g.textAlign = 'left';
+
+    var y = 140, waiting = list.filter(function (b) { return b.eff === 'waiting_user' || b.eff === 'error'; });
+    if (waiting.length) {
+      var bh = 78 + waiting.length * 56;
+      g.fillStyle = '#FFA41C'; roundRect(g, 40, y, W - 80, bh, 18); g.fill();
+      g.fillStyle = '#2a1800'; g.font = '700 44px ' + FONT;
+      g.fillText('⏸ გელოდება (' + waiting.length + ')', 72, y + 56);
+      g.font = '500 38px ' + FONT;
+      waiting.forEach(function (b, i) {
+        var line = b.name + ' — ' + (b.eff === 'error' ? 'შეცდომა: ' : '') + (b.step || STATUS_LABEL[b.eff]);
+        g.fillText(fit(g, line, W - 160), 72, y + 110 + i * 56);
+      });
+      y += bh + 34;
+    } else {
+      g.fillStyle = 'rgba(20,193,111,0.16)'; roundRect(g, 40, y, W - 80, 76, 18); g.fill();
+      g.fillStyle = '#7fe0ad'; g.font = '600 38px ' + FONT;
+      g.fillText('✓ არავინ გელოდება', 72, y + 51);
+      y += 110;
+    }
+    // two columns: today's tasks (left, the important part) and who is working (right)
+    var colX = 56, colW = 930, rx = 1030, rw = W - rx - 50, y0 = y;
+    var tl = tasks || [], today = todayStr();
+    g.fillStyle = '#eaf6ef'; g.font = '700 40px ' + FONT;
+    g.fillText('📋 დღის თასქები' + (tl.length ? ' (' + tl.length + ')' : ''), colX, y + 10);
+    y += 70;
+    if (!tl.length) {
+      g.fillStyle = '#7f998c'; g.font = '400 34px ' + FONT;
+      g.fillText('დღეს თასქები არ არის', colX, y); y += 56;
+    }
+    var maxRows = Math.max(1, Math.floor((H - 70 - y) / 56));
+    tl.slice(0, maxRows).forEach(function (t, i) {
+      var overdue = t.date && t.date < today;
+      g.fillStyle = PRIO_COLOR[t.priority] || '#9aa3a0';
+      g.beginPath(); g.arc(colX + 14, y - 12, 13, 0, Math.PI * 2); g.fill();
+      var ag = agentOf(t), chipW = 0;
+      if (ag) {
+        g.font = '700 28px ' + FONT;
+        var label = fit(g, ag, 210); chipW = g.measureText(label).width + 30;
+        g.fillStyle = agentColor(ag); roundRect(g, colX + colW - chipW, y - 38, chipW, 44, 22); g.fill();
+        g.fillStyle = '#ffffff'; g.fillText(label, colX + colW - chipW + 15, y - 6);
+      }
+      g.fillStyle = overdue ? '#ff9b93' : '#eaf6ef'; g.font = '500 35px ' + FONT;
+      var pre = overdue ? '⚠ ' : (t.time ? t.time + '  ' : '');
+      g.fillText(fit(g, pre + t.content, colW - 50 - chipW - 16), colX + 40, y);
+      y += 56;
+    });
+    if (tl.length > maxRows) { g.fillStyle = '#7f998c'; g.font = '400 30px ' + FONT; g.fillText('+ კიდევ ' + (tl.length - maxRows), colX + 40, y - 8); }
+    // right column
+    g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(rx - 30, y0 - 20, 3, H - y0 - 40);
+    var ry = y0;
+    g.fillStyle = '#9fc7b2'; g.font = '700 36px ' + FONT;
+    g.fillText('მუშაობს', rx, ry + 10); ry += 64;
+    var working = list.filter(function (b) { return b.eff === 'working'; });
+    if (!working.length) { g.fillStyle = '#7f998c'; g.font = '400 32px ' + FONT; g.fillText('არავინ', rx, ry); ry += 54; }
+    working.forEach(function (b) {
+      if (ry > H - 90) return;
+      g.fillStyle = b.color; g.beginPath(); g.arc(rx + 12, ry - 11, 12, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#eaf6ef'; g.font = '700 32px ' + FONT; g.fillText(fit(g, b.name, rw - 40), rx + 34, ry);
+      g.fillStyle = '#a9c4b6'; g.font = '400 28px ' + FONT; g.fillText(fit(g, b.step || '', rw - 40), rx + 34, ry + 36);
+      ry += 84;
+    });
+    var resting = list.filter(function (b) { return b.eff === 'idle' || b.eff === 'done'; });
+    if (resting.length) {
+      g.fillStyle = '#7f998c'; g.font = '400 32px ' + FONT;
+      g.fillText(fit(g, 'ისვენებს: ' + resting.map(function (b) { return b.name; }).join(', '), rw), rx, H - 40);
+    }
+    boardTex.needsUpdate = true;
+  }
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
+
+  // ------------------------------------------------------------------- UI
+  var summaryEl = document.getElementById('summary'), alertEl = document.getElementById('alert');
+  var listEl = document.getElementById('list'), connEl = document.getElementById('conn');
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function renderUI() {
+    var list = orderedBots();
+    var w = list.filter(function (b) { return b.eff === 'working'; }).length;
+    var q = list.filter(function (b) { return b.eff === 'waiting_user'; });
+    var e = list.filter(function (b) { return b.eff === 'error'; });
+    summaryEl.innerHTML = '<b>' + w + '</b> მუშაობს' + (q.length ? ' · <b class="w">' + q.length + ' გელოდება</b>' : '') +
+      (e.length ? ' · <b class="w">' + e.length + ' შეცდომა</b>' : '') + ' · ' + list.length + ' აგენტი';
+    var attn = q.concat(e);
+    if (attn.length) {
+      alertEl.innerHTML = '⏸ გელოდება:' + attn.map(function (b) {
+        return '<span class="item"><b>' + esc(b.name) + '</b> — ' + esc(b.step || STATUS_LABEL[b.eff]) + '</span>';
+      }).join('');
+      alertEl.hidden = false;
+    } else alertEl.hidden = true;
+    listEl.innerHTML = list.map(function (b) {
+      var ago = b.time ? Math.round((Date.now() - b.time) / 60000) : null;
+      return '<div class="row"><span class="sw" style="background:' + esc(b.color) + '"></span><div class="t"><b>' + esc(b.name) +
+        (b.role ? ' <small style="color:#7a867f;font-weight:400">' + esc(b.role) + '</small>' : '') + '</b><span>' +
+        esc(b.step || '—') + (ago != null ? ' · ' + (ago < 1 ? 'ახლა' : ago + ' წთ წინ') : '') + '</span></div>' +
+        '<span class="st ' + b.eff + '">' + STATUS_LABEL[b.eff] + '</span></div>';
+    }).join('') || '<div class="row"><div class="t"><span>აგენტები ჯერ არ ჩანს</span></div></div>';
+    connEl.className = 'conn ' + connState;
+    connEl.title = { live: 'ლაივ კავშირი', connecting: 'კავშირი…', reconnecting: 'ხელახლა კავშირი…', error: 'რელეი მიუწვდომელია', demo: 'დემო რეჟიმი', off: 'ტოპიკი არ არის' }[connState] || '';
+  }
+  function setConn(s) { connState = s; connEl.className = 'conn ' + s; renderUI(); }
+
+  var dockEl = document.getElementById('dock');
+  document.getElementById('btnList').addEventListener('click', function () {
+    dockEl.hidden = !dockEl.hidden; store('pf_dock', dockEl.hidden ? 'off' : null);
+    document.body.classList.toggle('dock-open', !dockEl.hidden); updateCamera(); requestRender();
+  });
+  if (store('pf_dock') === 'off') dockEl.hidden = true;
+  document.body.classList.toggle('dock-open', !dockEl.hidden);
+  Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (btn) {
+    btn.addEventListener('click', function () { showTab(btn.getAttribute('data-tab')); });
+  });
+  function showTab(tab) {
+    Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (x) { x.classList.toggle('on', x.getAttribute('data-tab') === tab); });
+    document.getElementById('tasks').hidden = tab !== 'tasks';
+    document.getElementById('taddForm').hidden = tab !== 'tasks';
+    listEl.hidden = tab !== 'agents';
+    store('pf_tab', tab);
+  }
+  showTab(store('pf_tab') || 'tasks');
+
+  // ---------------------------------------------------------------- tasks (Todoist)
+  // Today's tasks come straight from Todoist in the browser (no server, works on the
+  // iPhone with the PC off). The token stays in this device's localStorage only.
+  // Assigning a task to an agent = a Todoist label with the agent's name (spaces -> _).
+  var TD_API = 'https://api.todoist.com/api/v1';
+  var tdToken = store('pf_todoist') || '';
+  var tdFilter = store('pf_todoist_filter') || 'today | overdue';
+  var tasks = [], tasksState = 'off';
+  var tasksEl = document.getElementById('tasks'), tcountEl = document.getElementById('tcount'), pickerEl = document.getElementById('picker');
+  var PRIO_COLOR = { 4: '#d1453b', 3: '#eb8909', 2: '#246fe0', 1: '#9aa3a0' };
+  function agentLabel(name) { return name.replace(/\s+/g, '_'); }
+  function agentNames() {
+    var names = Array.from(bots.keys());
+    Object.keys(KNOWN).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+    return names;
+  }
+  function agentOf(t) {
+    var names = agentNames();
+    for (var i = 0; i < t.labels.length; i++) {
+      for (var j = 0; j < names.length; j++) if (agentLabel(names[j]) === t.labels[i]) return names[j];
+    }
+    return null;
+  }
+  function agentColor(name) { var b = bots.get(name); return b ? b.color : (KNOWN[name] || {}).color || '#888'; }
+  function ymd(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function todayStr() { return ymd(new Date()); }
+
+  // ------------------------------------------------------- relay task store
+  // Tasks live in the same relay as the agent statuses, so Claude, Grok and this page
+  // can all add / assign / close them. Messages (JSON inside the relay "message"):
+  //   {"task":{"op":"add","id":"...","text":"...","agent":"Tommy","due":"2026-11-28","prio":4,"by":"Grok"}}
+  //   {"task":{"op":"assign","id":"...","agent":"Tommy"}}   (agent "" = unassign)
+  //   {"task":{"op":"done","id":"..."}}
+  //   {"task_add":"text", "agent":"...", "due":"...", "prio":3, "by":"..."}   (shorthand, id = relay msg id)
+  //   {"tasks":[...full list...], "at": unixSeconds}   (snapshot, so the list survives the relay's 12 h cache)
+  // Every device keeps its own copy in localStorage too.
+  var RT_KEY = 'pf_rtasks';
+  var rt = (function () {
+    try { var o = JSON.parse(store(RT_KEY) || 'null'); if (o && o.items) return o; } catch (e) {}
+    return { items: {}, gone: [], seen: [], at: 0, snapAt: 0 };
+  })();
+  function rtSave() { store(RT_KEY, JSON.stringify(rt)); }
+  function rtSeen(id) {
+    if (!id) return false;
+    if (rt.seen.indexOf(id) >= 0) return true;
+    rt.seen.push(id); if (rt.seen.length > 600) rt.seen.splice(0, rt.seen.length - 600);
+    return false;
+  }
+  function rtGone(id) { rt.gone.push(id); if (rt.gone.length > 400) rt.gone.splice(0, rt.gone.length - 400); }
+  function cleanTask(o, id, by, ts) {
+    var due = /^\d{4}-\d{2}-\d{2}/.test(o.due || '') ? String(o.due).slice(0, 16) : (o.due === 'today' ? ymd(new Date(ts)) : '');
+    return { id: String(id), text: String(o.text || '').slice(0, 300), agent: o.agent ? String(o.agent) : '',
+      due: due, prio: Math.min(4, Math.max(1, parseInt(o.prio, 10) || 1)), by: String(o.by || by || ''), ts: ts };
+  }
+  var rtDirty = false;
+  function applyTaskMsg(d, msgId, ts) {
+    if (msgId && rtSeen(msgId)) return false;
+    var changed = false;
+    if (Array.isArray(d.tasks)) {
+      var at = (d.at ? d.at * 1000 : ts);
+      rt.snapAt = Math.max(rt.snapAt, at);
+      if (at > rt.at) {
+        rt.items = {};
+        d.tasks.forEach(function (o) { if (o && o.id && o.text) rt.items[o.id] = cleanTask(o, o.id, o.by, o.ts || at); });
+        rt.at = at; changed = true;
+      }
+    }
+    var ev = d.task;
+    if (typeof d.task_add === 'string') ev = { op: 'add', id: 'r' + (msgId || Date.now()), text: d.task_add, agent: d.agent, due: d.due, prio: d.prio, by: d.by };
+    if (ev && typeof ev === 'object' && ev.id) {
+      var id = String(ev.id), op = ev.op || 'add';
+      if (op === 'add' && ev.text && !rt.items[id] && rt.gone.indexOf(id) < 0) { rt.items[id] = cleanTask(ev, id, ev.by, ts); changed = true; }
+      if (op === 'assign' && rt.items[id]) { rt.items[id].agent = ev.agent ? String(ev.agent) : ''; changed = true; }
+      if (op === 'edit' && rt.items[id]) { if (ev.text) rt.items[id].text = String(ev.text).slice(0, 300); if (ev.due != null) rt.items[id].due = cleanTask(ev, id, '', ts).due; if (ev.prio) rt.items[id].prio = cleanTask(ev, id, '', ts).prio; changed = true; }
+      if (op === 'done' || op === 'delete') { if (rt.items[id]) { delete rt.items[id]; changed = true; } rtGone(id); }
+      rt.at = Math.max(rt.at, ts);
+    }
+    if (changed) rtDirty = true;
+    rtSave();
+    return changed;
+  }
+  function rtPost(obj) {
+    if (!topic || topic === 'demo') return Promise.resolve();
+    return fetch(relayBase + '/' + encodeURIComponent(topic), {
+      method: 'POST', body: JSON.stringify(obj), headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, referrerPolicy: 'no-referrer'
+    }).catch(function () {});
+  }
+  var snapTimer = null;
+  function rtScheduleSnapshot(delay) {
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(function () {
+      var list = Object.keys(rt.items).map(function (k) { return rt.items[k]; });
+      var at = Math.floor(Date.now() / 1000);
+      rt.at = Math.max(rt.at, at * 1000); rt.snapAt = at * 1000; rtSave();
+      rtPost({ tasks: list, at: at });
+    }, delay || 4000);
+  }
+  // keep a fresh snapshot in the relay (its cache is 12 h): re-post if the last one is older than 6 h
+  setInterval(function () {
+    if (topic && topic !== 'demo' && Object.keys(rt.items).length && Date.now() - rt.snapAt > 6 * 3600 * 1000) rtScheduleSnapshot(Math.random() * 60000);
+  }, 10 * 60 * 1000);
+  function rtTasksForView() {
+    var today = todayStr();
+    return Object.keys(rt.items).map(function (k) { return rt.items[k]; })
+      .filter(function (t) { return !t.due || t.due.slice(0, 10) <= today; })
+      .map(function (t) {
+        return { id: t.id, src: 'relay', content: t.text, priority: t.prio, date: t.due ? t.due.slice(0, 10) : '', time: t.due && t.due.length > 10 ? t.due.slice(11, 16) : '',
+          labels: t.agent ? [agentLabel(t.agent)] : [], by: t.by };
+      });
+  }
+
+  function plain(txt) { return String(txt || '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`]/g, '').trim(); }
+  function normTask(t) {
+    var d = t.due && t.due.date ? String(t.due.date) : '';
+    return { src: 'todoist', id: String(t.id), content: plain(t.content), priority: t.priority || 1, date: d.slice(0, 10), time: d.length > 10 ? d.slice(11, 16) : '', labels: t.labels || [] };
+  }
+  function sortTasks() {
+    var today = todayStr();
+    tasks.sort(function (a, b) {
+      var oa = a.date && a.date < today ? 0 : 1, ob = b.date && b.date < today ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+      if (a.priority !== b.priority) return b.priority - a.priority;
+      return (a.time || '99') < (b.time || '99') ? -1 : 1;
+    });
+  }
+  function tdFetch(path, opts) {
+    opts = opts || {};
+    var headers = { Authorization: 'Bearer ' + tdToken };
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    return fetch(TD_API + path, { method: opts.method || 'GET', headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined, cache: 'no-store', referrerPolicy: 'no-referrer' })
+      .then(function (r) {
+        if (r.status === 401 || r.status === 403) { var e = new Error('auth'); e.auth = true; throw e; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.status === 204 ? null : r.json().catch(function () { return null; });
+      });
+  }
+  var demoTaskList = null, tdTasks = [];
+  function rebuildTasks() {
+    var base = topic === 'demo' ? (demoTaskList || (demoTaskList = demoTasks())) : rtTasksForView();
+    tasks = base.concat(tdTasks);
+    if (tasksState !== 'auth' && tasksState !== 'error') tasksState = topic === 'demo' ? 'demo' : 'ok';
+    afterTasks();
+  }
+  function loadTasks() {
+    if (!tdToken) { tdTasks = []; rebuildTasks(); return; }
+    var all = [];
+    function page(cursor) {
+      return tdFetch('/tasks/filter?limit=200&query=' + encodeURIComponent(tdFilter) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''))
+        .then(function (d) { all = all.concat((d && d.results) || []); if (d && d.next_cursor && all.length < 400) return page(d.next_cursor); });
+    }
+    page().then(function () { tdTasks = all.map(normTask); tasksState = 'ok'; rebuildTasks(); })
+      .catch(function (e) { tasksState = e.auth ? 'auth' : 'error'; rebuildTasks(); });
+  }
+  function afterTasks() { sortTasks(); renderTasks(); refreshAll(); }
+  function demoTasks() {
+    var t = todayStr(), yd = ymd(new Date(Date.now() - 86400000));
+    return [
+      { id: 'd1', content: 'კლიენტისთვის ინვოისის გაგზავნა', priority: 4, date: yd, time: '', labels: ['Primefarms_ERP'] },
+      { id: 'd2', content: 'შეხვედრის მომზადება მომწოდებელთან', priority: 4, date: t, time: '15:00', labels: [] },
+      { id: 'd3', content: 'საიტის SEO ანგარიში კვირისთვის', priority: 3, date: t, time: '', labels: ['Tommy'] },
+      { id: 'd4', content: 'საწყობის ნაშთების შემოწმება', priority: 3, date: t, time: '', labels: [] },
+      { id: 'd5', content: 'თვის ხარჯების შეჯერება', priority: 2, date: t, time: '', labels: ['პირადი_ფინანსისტი'] },
+      { id: 'd6', content: 'ფოსტის დახარისხება და პასუხები', priority: 1, date: t, time: '', labels: ['Liverbird'] }
+    ];
+  }
+  function fmtDate(d) {
+    var M = ['იან', 'თებ', 'მარ', 'აპრ', 'მაი', 'ივნ', 'ივლ', 'აგვ', 'სექ', 'ოქტ', 'ნოე', 'დეკ'];
+    return parseInt(d.slice(8, 10), 10) + ' ' + M[parseInt(d.slice(5, 7), 10) - 1];
+  }
+  function renderTasks() {
+    var today = todayStr();
+    tcountEl.textContent = tasks.length ? String(tasks.length) : '';
+    if (tasksState === 'loading') { tasksEl.innerHTML = '<div class="tnote">იტვირთება…</div>'; return; }
+    var warn = tasksState === 'auth' ? '<div class="tnote">Todoist ტოკენი არასწორია. <button type="button" data-act="setup">⚙</button></div>' : '';
+    if (!tasks.length) { tasksEl.innerHTML = warn + '<div class="tnote">დღეს თასქები არ არის.<br>ჩაწერე ზემოთ, ან უთხარი Claude-ს ან Grok-ს და აქ გამოჩნდება.</div>'; return; }
+    var html = warn, lastGroup = '';
+    tasks.forEach(function (t) {
+      var overdue = t.date && t.date < today;
+      var group = overdue ? 'ვადაგადაცილებული' : 'დღეს';
+      if (group !== lastGroup) { html += '<div class="tgroup">' + group + '</div>'; lastGroup = group; }
+      var ag = agentOf(t);
+      var meta = [overdue ? fmtDate(t.date) : t.time, t.by ? t.by + '-მ დაამატა' : (t.src === 'todoist' ? 'Todoist' : '')].filter(Boolean).join(' · ');
+      html += '<div class="task p' + t.priority + (overdue ? ' overdue' : '') + '" data-id="' + esc(t.id) + '">' +
+        '<button type="button" class="chk" data-act="done" title="შესრულდა"></button>' +
+        '<div class="tt"><div class="tc">' + esc(t.content) + '</div>' + (meta ? '<div class="tm">' + esc(meta) + '</div>' : '') + '</div>' +
+        (ag ? '<button type="button" class="ag" data-act="assign" style="--c:' + esc(agentColor(ag)) + '">' + esc(ag) + '</button>'
+            : '<button type="button" class="ag none" data-act="assign">+ აგენტი</button>') + '</div>';
+    });
+    tasksEl.innerHTML = html;
+  }
+  var taddForm = document.getElementById('taddForm'), taddInput = document.getElementById('taddInput');
+  taddForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var text = taddInput.value.trim(); if (!text) return;
+    taddInput.value = '';
+    var id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var task = { op: 'add', id: id, text: text, due: todayStr(), prio: 1, by: 'შენ' };
+    if (topic === 'demo') { demoTaskList.push({ id: id, content: text, priority: 1, date: todayStr(), time: '', labels: [] }); rebuildTasks(); return; }
+    applyTaskMsg({ task: task }, null, Date.now()); rebuildTasks();
+    rtPost({ task: task }); rtScheduleSnapshot();
+  });
+  tasksEl.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-act]'); if (!btn) return;
+    var act = btn.getAttribute('data-act');
+    if (act === 'setup') { openSetup(); return; }
+    var row = btn.closest('.task'), id = row && row.getAttribute('data-id');
+    var t = tasks.filter(function (x) { return x.id === id; })[0]; if (!t) return;
+    if (act === 'done') completeTask(t, row);
+    if (act === 'assign') openPicker(t, btn);
+  });
+  function completeTask(t, row) {
+    row.classList.add('leaving');
+    setTimeout(function () {
+      if (t.src === 'todoist') tdTasks = tdTasks.filter(function (x) { return x.id !== t.id; });
+      if (topic === 'demo') demoTaskList = demoTaskList.filter(function (x) { return x.id !== t.id; });
+      rebuildTasks();
+    }, 350);
+    if (tasksState === 'demo') return;
+    if (t.src === 'relay') { var evd = { task: { op: 'done', id: t.id } }; applyTaskMsg(evd, null, Date.now()); rtPost(evd); rtScheduleSnapshot(); return; }
+    tdFetch('/tasks/' + encodeURIComponent(t.id) + '/close', { method: 'POST' }).catch(function () { loadTasks(); });
+  }
+  function openPicker(t, anchor) {
+    var names = orderedBots().map(function (b) { return b.name; });
+    if (!names.length) names = Object.keys(KNOWN);
+    var cur = agentOf(t);
+    pickerEl.innerHTML = names.map(function (n) {
+      return '<button type="button" data-name="' + esc(n) + '"><i style="--c:' + esc(agentColor(n)) + '"></i>' + esc(n) + (n === cur ? ' ✓' : '') + '</button>';
+    }).join('') + (cur ? '<button type="button" class="x" data-name="">✕ მოხსნა</button>' : '');
+    pickerEl.hidden = false;
+    var r = anchor.getBoundingClientRect(), pw = pickerEl.offsetWidth, ph = pickerEl.offsetHeight;
+    var left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.right - pw));
+    var top = r.bottom + 6 + ph > window.innerHeight ? r.top - ph - 6 : r.bottom + 6;
+    pickerEl.style.left = left + 'px'; pickerEl.style.top = Math.max(8, top) + 'px';
+    pickerEl.onclick = function (ev) {
+      var b = ev.target.closest('button'); if (!b) return;
+      pickerEl.hidden = true;
+      assignTask(t, b.getAttribute('data-name'));
+    };
+  }
+  document.addEventListener('pointerdown', function (ev) {
+    if (!pickerEl.hidden && !pickerEl.contains(ev.target) && !ev.target.closest('[data-act="assign"]')) pickerEl.hidden = true;
+  });
+  function assignTask(t, name) {
+    var agentLabels = agentNames().map(agentLabel);
+    var old = t.labels.slice();
+    t.labels = t.labels.filter(function (l) { return agentLabels.indexOf(l) < 0; });
+    if (name) t.labels.push(agentLabel(name));
+    afterTasks();
+    if (tasksState === 'demo') return;
+    if (t.src === 'relay') { var eva = { task: { op: 'assign', id: t.id, agent: name || '' } }; applyTaskMsg(eva, null, Date.now()); rtPost(eva); rtScheduleSnapshot(); rebuildTasks(); return; }
+    tdFetch('/tasks/' + encodeURIComponent(t.id), { method: 'POST', body: { labels: t.labels } })
+      .catch(function () { t.labels = old; afterTasks(); });
+  }
+  function tasksFor(name) { return (tasks || []).filter(function (t) { return agentOf(t) === name; }).length; }
+  setInterval(loadTasks, 2 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) loadTasks(); });
+
+  var setupEl = document.getElementById('setup');
+  var topicInput = document.getElementById('topicInput'), relayInput = document.getElementById('relayInput');
+  var tdInput = document.getElementById('tdInput'), tdFilterInput = document.getElementById('tdFilterInput');
+  function openSetup() { topicInput.value = topic === 'demo' ? '' : topic; relayInput.value = relayBase; tdInput.value = tdToken; tdFilterInput.value = tdFilter; setupEl.hidden = false; }
+  document.getElementById('btnCfg').addEventListener('click', openSetup);
+  document.getElementById('btnClose').addEventListener('click', function () { setupEl.hidden = true; });
+  document.getElementById('btnDemo').addEventListener('click', function () { setupEl.hidden = true; setTopic('demo'); });
+  document.getElementById('setupForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var t = topicInput.value.trim(), r = relayInput.value.trim().replace(/\/+$/, '');
+    if (/^https:\/\/[^\s/]+/.test(r)) { relayBase = r; store('pf_relay', r); }
+    var tk = tdInput.value.trim(), fl = tdFilterInput.value.trim() || 'today | overdue';
+    if (tk !== tdToken || fl !== tdFilter) {
+      tdToken = tk; tdFilter = fl; store('pf_todoist', tk || null); store('pf_todoist_filter', fl);
+      tasks = []; loadTasks();
+    }
+    if (!validTopic(t)) { if (t || !topic) { topicInput.focus(); return; } setupEl.hidden = true; return; }
+    setupEl.hidden = true;
+    if (t !== topic) setTopic(t);
+  });
+
+  function setTopic(t) {
+    topic = t;
+    if (t && t !== 'demo') store('pf_topic', t);
+    try { history.replaceState(null, '', location.pathname + location.search + (t ? '#' + t : '')); } catch (e) {}
+    resetBots();
+    connect();
+    loadTasks();
+  }
+  function resetBots() {
+    Array.from(bots.keys()).forEach(removeBot);
+    roster = null;
+  }
+  window.addEventListener('hashchange', function () {
+    var t = topicFromHash();
+    if (t && t !== topic) { topic = t; resetBots(); connect(); }
+  });
+
+  // ---------------------------------------------------------------- relay
+  var es = null, lastId = null, demoTimer = null, pollTimer = null;
+  function disconnect() {
+    if (es) { es.close(); es = null; }
+    if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+  }
+  function topicUrl(path) { return relayBase + '/' + encodeURIComponent(topic) + path; }
+
+  function pollHistory() {
+    return fetch(topicUrl('/json?poll=1'), { cache: 'no-store', referrerPolicy: 'no-referrer' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (txt) {
+        txt.split('\n').forEach(function (line) {
+          if (!line.trim()) return;
+          try {
+            var e = JSON.parse(line);
+            if (e.event === 'message') { handleMessage(e.message, e.time, e.id); if (e.id) lastId = e.id; }
+          } catch (x) {}
+        });
+        refreshAll();
+      });
+  }
+
+  function openStream() {
+    if (es) es.close();
+    es = new EventSource(topicUrl('/sse') + (lastId ? '?since=' + encodeURIComponent(lastId) : ''));
+    es.onopen = function () { setConn('live'); };
+    es.onerror = function () { setConn(es && es.readyState === 2 ? 'error' : 'reconnecting'); };
+    es.addEventListener('message', function (ev) {
+      try {
+        var e = JSON.parse(ev.data);
+        if (e.event && e.event !== 'message') return;
+        if (e.id) lastId = e.id;
+        handleMessage(e.message != null ? e.message : e, e.time, e.id);
+        refreshAll();
+      } catch (x) {}
+    });
+  }
+
+  function connect() {
+    disconnect();
+    lastId = null;
+    if (!topic) { setConn('off'); refreshAll(); openSetup(); return; }
+    if (topic === 'demo') { startDemo(); return; }
+    setConn('connecting');
+    pollHistory().catch(function () { setConn('error'); }).then(function () {
+      if (topic && topic !== 'demo') openStream();
+    });
+  }
+
+  // fallback: if the stream is down, re-poll; also refresh stale "working"
+  setInterval(function () {
+    if (topic && topic !== 'demo' && (!es || es.readyState === 2)) { pollHistory().then(openStream).catch(function () { setConn('error'); }); }
+    refreshAll();
+  }, 60 * 1000);
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    if (topic && topic !== 'demo' && (!es || es.readyState !== 1)) { pollHistory().then(openStream).catch(function () { setConn('error'); }); }
+    requestRender();
+  });
+
+  // ----------------------------------------------------------------- demo
+  function startDemo() {
+    setConn('demo');
+    var names = ['Liverbird', 'Tommy', 'Primefarms ERP', 'პირადი ფინანსისტი'];
+    var steps = {
+      'Liverbird': ['ფოსტის დახარისხება', 'AZUD-ის პასუხის მომზადება', 'დღის გეგმა'],
+      'Tommy': ['„სარწყავი სისტემები“ SEO', 'ბლოგის სტატია', 'ქივორდების ანალიზი'],
+      'Primefarms ERP': ['Form 2 ექსპორტი', 'საწყობის ნაშთები', 'ინვოისის შაბლონი'],
+      'პირადი ფინანსისტი': ['თვის ხარჯები', 'ბიუჯეტის განახლება', 'ანგარიშების შეჯერება']
+    };
+    var seq = ['working', 'working', 'idle', 'waiting_user', 'working', 'done'];
+    handleMessage({ roster: names });
+    var tick = parseInt(params.get('step') || '0', 10) || 0;
+    function step() {
+      names.forEach(function (n, i) {
+        var st = seq[(tick + i * 2) % seq.length];
+        var s = steps[n][(tick + i) % 3];
+        handleMessage({ bot: n, status: st, step: st === 'waiting_user' ? 'დასტური მჭირდება: ' + s : st === 'idle' ? 'ახალ ამოცანას ელოდება' : s });
+      });
+      tick++;
+      refreshAll();
+    }
+    step();
+    demoTimer = setInterval(step, 7000);
+  }
+
+  // ---------------------------------------------------------------- camera
+  var cam = { az: -0.55, pol: 0.97, zoom: 1, target: new THREE.Vector3(0.4, 1.6, -0.2), pan: new THREE.Vector3() };
+  var DEFAULT_CAM = { az: cam.az, pol: cam.pol, zoom: 1 };
+  function updateCamera() {
+    var w = window.innerWidth, h = window.innerHeight, aspect = w / h;
+    var portrait = aspect < 0.8;
+    var half = Math.max(8.9, (portrait ? 10.2 : 11.6) / aspect) / cam.zoom;
+    // portrait: draw the room in the upper part, the status list docks below
+    var k = portrait ? 0.3 : 0;
+    camera.left = -half * aspect; camera.right = half * aspect;
+    camera.top = half * (1 - k); camera.bottom = -half * (1 + k);
+    // desktop: keep the room clear of the task panel on the right
+    var dockW = (!portrait && dockEl && !dockEl.hidden) ? dockEl.offsetWidth + 16 : 0;
+    var off = dockW / 2 * (camera.right - camera.left) / w;
+    camera.left += off; camera.right += off;
+    camera.updateProjectionMatrix();
+    var t = cam.target.clone().add(cam.pan);
+    var r = 40;
+    camera.position.set(
+      t.x + r * Math.sin(cam.pol) * Math.sin(cam.az),
+      t.y + r * Math.cos(cam.pol),
+      t.z + r * Math.sin(cam.pol) * Math.cos(cam.az));
+    camera.lookAt(t);
+    camera.updateMatrixWorld();
+    camAz = cam.az;
+    positionBg();
+  }
+  var wasPortrait = null;
+  function resize() {
+    var portrait = window.innerWidth / window.innerHeight < 0.8;
+    if (portrait !== wasPortrait) {
+      document.body.classList.toggle('portrait', portrait);
+      wasPortrait = portrait;
+    }
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    updateCamera(); requestRender();
+  }
+  window.addEventListener('resize', resize);
+
+  var pointers = new Map(), lastPinch = null, lastMid = null, lastTap = 0;
+  canvas.addEventListener('pointerdown', function (e) {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+    if (pointers.size === 1) {
+      var now = Date.now();
+      if (now - lastTap < 300) { cam.az = DEFAULT_CAM.az; cam.pol = DEFAULT_CAM.pol; cam.zoom = 1; cam.pan.set(0, 0, 0); updateCamera(); requestRender(); }
+      lastTap = now;
+    }
+    lastPinch = null; lastMid = null;
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    var p = pointers.get(e.pointerId);
+    if (!p) return;
+    var dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pointers.size === 1) {
+      if (baked || p.button === 2 || e.shiftKey) pan(dx, dy);
+      else {
+        cam.az -= dx * 0.007;
+        cam.pol = Math.min(1.25, Math.max(0.35, cam.pol - dy * 0.005));
+      }
+    } else if (pointers.size === 2) {
+      var pts = Array.from(pointers.values());
+      var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      var mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      if (lastPinch) cam.zoom = clampZoom(cam.zoom * dist / lastPinch);
+      if (lastMid) pan(mid.x - lastMid.x, mid.y - lastMid.y);
+      lastPinch = dist; lastMid = mid;
+    }
+    updateCamera(); requestRender();
+  });
+  function endPointer(e) { pointers.delete(e.pointerId); lastPinch = null; lastMid = null; }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    cam.zoom = clampZoom(cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9));
+    updateCamera(); requestRender();
+  }, { passive: false });
+  function clampZoom(z) { return Math.min(3.5, Math.max(0.6, z)); }
+  var _r = new THREE.Vector3(), _u = new THREE.Vector3();
+  function pan(dx, dy) {
+    var k = (camera.top - camera.bottom) / window.innerHeight;
+    _r.setFromMatrixColumn(camera.matrix, 0); _u.setFromMatrixColumn(camera.matrix, 1);
+    cam.pan.addScaledVector(_r, -dx * k).addScaledVector(_u, dy * k);
+    if (cam.pan.length() > 10) cam.pan.setLength(10);
+  }
+
+
+  // ------------------------------------------------------- Lively support
+  window.livelyPropertyListener = function (name, val) {
+    var v = String(val == null ? '' : val).trim();
+    if (name === 'topic' && validTopic(v) && v !== topic) { setupEl.hidden = true; setTopic(v); }
+    if (name === 'relay' && /^https:\/\//.test(v) && v.replace(/\/+$/, '') !== relayBase) {
+      relayBase = v.replace(/\/+$/, ''); store('pf_relay', relayBase); if (topic) connect();
+    }
+  };
+  var paused = false;
+  window.livelyWallpaperPlaybackChanged = function (data) {
+    try { paused = !!JSON.parse(data).IsPaused; } catch (e) {}
+    if (!paused) requestRender();
+  };
+
+  // ---------------------------------------------------------- render loop
+  var needsRender = true, lastFrame = 0, tmp = new THREE.Vector3();
+  function requestRender() { needsRender = true; }
+  function animState() {
+    var moving = false, pulse = false, dots = false;
+    bots.forEach(function (b) {
+      var v = b.vis; if (!v) return;
+      if (v.root.position.distanceToSquared(v.target) > 0.0004 || Math.abs(angleDiff(v.root.rotation.y, v.targetRy)) > 0.01) moving = true;
+      if (v.kind === 'typing' || v.ring.visible) pulse = true;
+      else if (v.kind === 'dots') dots = true;
+    });
+    return { moving: moving, pulse: pulse, dots: dots };
+  }
+  function angleDiff(a, b) { var d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; }
+
+  function frame(t) {
+    requestAnimationFrame(frame);
+    if (paused || document.hidden) return;
+    var a = animState();
+    // ~30 fps walking, ~14 fps typing / attention pulse, ~2 fps when only the idle dots change
+    var minDt = a.moving ? 33 : a.pulse ? 70 : a.dots ? 450 : Infinity;
+    if (!needsRender && t - lastFrame < minDt) return;
+    var dt = Math.min(0.1, (t - lastFrame) / 1000 || 0.016);
+    lastFrame = t; needsRender = false;
+
+    bots.forEach(function (b) {
+      var v = b.vis; if (!v) return;
+      var p = v.root.position, d = tmp.copy(v.target).sub(p);
+      var dist = d.length(), speed = 3.2 * dt;
+      var walking = dist > 0.02;
+      if (walking) {
+        if (dist <= speed) p.copy(v.target); else p.add(d.multiplyScalar(speed / dist));
+        if (dist > 0.6) v.root.rotation.y += angleDiff(v.root.rotation.y, Math.atan2(v.target.x - p.x, v.target.z - p.z)) * Math.min(1, dt * 10);
+      } else {
+        v.root.rotation.y += angleDiff(v.root.rotation.y, v.targetRy) * Math.min(1, dt * 8);
+      }
+      var sitting = v.sit && !walking;
+      v.body.position.y += ((sitting ? v.sit : 0) - v.body.position.y) * Math.min(1, dt * 10);
+      v.ring.position.x = p.x; v.ring.position.z = p.z;
+      var typing = v.kind === 'typing' && !walking;
+      v.hands[0].visible = v.hands[1].visible = typing;
+      v.body.scale.y = 1;
+      if (typing) {                                    // tap-tap on the keyboard
+        v.hands[0].position.y = 0.43 + Math.max(0, Math.sin(t / 70)) * 0.05;
+        v.hands[1].position.y = 0.43 + Math.max(0, Math.sin(t / 70 + Math.PI)) * 0.05;
+        v.body.scale.y = 1 + 0.015 * Math.sin(t / 140);
+      }
+      if (v.kind === 'dots') {
+        v.markMat.map = ICONS.dots[Math.floor(t / 450) % 3];
+        v.mark.scale.set(0.62, 0.62, 1);
+      } else if (v.mark.visible) {
+        var sc = 0.72 * (1 + (v.kind === 'done' ? 0 : 0.12 * Math.sin(t / 180)));
+        v.mark.scale.set(sc, sc, 1);
+      }
+      if (v.ring.visible) {
+        v.ringMat.opacity = 0.45 + 0.35 * Math.sin(t / 220);
+        v.ring.scale.setScalar(1 + 0.15 * Math.sin(t / 220));
+      }
+    });
+    renderer.render(scene, camera);
+    placeBadges();
+  }
+
+  function placeBadges() {
+    var w = window.innerWidth, h = window.innerHeight, items = [];
+    bots.forEach(function (b) {
+      var v = b.vis; if (!v) return;
+      tmp.copy(v.root.position); tmp.y += v.body.position.y + v.h + (v.mark.visible ? 0.95 : 0.3);
+      tmp.project(camera);
+      var x = (tmp.x + 1) / 2 * w, y = (1 - tmp.y) / 2 * h;
+      var off = tmp.z > 1 || x < -100 || x > w + 100 || y < -50 || y > h + 100;
+      v.el.style.display = off ? 'none' : '';
+      if (off) return;
+      var bw = v.el.offsetWidth || 100, bh = v.el.offsetHeight || 34;
+      x = Math.min(w - bw / 2 - 4, Math.max(bw / 2 + 4, x));
+      items.push({ v: v, x: x, y: y, w: bw, h: bh });
+    });
+    // keep badges from covering each other: lowest first, push later ones up
+    items.sort(function (a, b) { return b.y - a.y; });
+    var placed = [];
+    items.forEach(function (it) {
+      for (var guard = 0; guard < 12; guard++) {
+        var hit = null;
+        for (var i = 0; i < placed.length; i++) {
+          var p = placed[i];
+          if (Math.abs(p.x - it.x) < (p.w + it.w) / 2 + 2 && Math.abs(p.y - it.y) < (p.h + it.h) / 2 + 2) { hit = p; break; }
+        }
+        if (!hit) break;
+        it.y = hit.y - hit.h - 3;
+      }
+      placed.push(it);
+      it.v.el.style.transform = 'translate(' + Math.round(it.x) + 'px,' + Math.round(it.y) + 'px) translate(-50%,-100%)';
+    });
+  }
+
+  // ------------------------------------------------ baked background (Blender)
+  // img/office.webp is rendered by blender/build_office.py with the same ortho camera.
+  // When it loads, furniture becomes invisible depth-only occluders; bots, laptop
+  // screens and the status board are still drawn live on top of the picture.
+  var VIEW_SCALE = 22, VIEW_TARGET = new THREE.Vector3(0.4, 1.6, -0.2);
+  var bgImg = document.getElementById('bg'), baked = false, _bg = new THREE.Vector3();
+  function positionBg() {
+    if (!bgImg || !baked || !document.body.classList.contains('baked')) return;
+    var w = window.innerWidth, h = window.innerHeight;
+    var ppu = h / (camera.top - camera.bottom);
+    _bg.copy(VIEW_TARGET).project(camera);
+    var size = VIEW_SCALE * ppu, cx = (_bg.x + 1) / 2 * w, cy = (1 - _bg.y) / 2 * h;
+    bgImg.style.width = size + 'px'; bgImg.style.height = size + 'px';
+    bgImg.style.transform = 'translate(' + (cx - size / 2).toFixed(1) + 'px,' + (cy - size / 2).toFixed(1) + 'px)';
+  }
+  function enableBaked() {
+    if (baked || params.get('raw') === '1') return;
+    baked = true;
+    var keep = new Set([board]); SLOTS.forEach(function (sl) { keep.add(sl.screen); keep.add(sl.glow); });
+    // depth-only: blend factors keep the pixel underneath (colorWrite:false is unreliable on some GPUs)
+    var occ = new THREE.MeshBasicMaterial({
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    var drop = [];
+    STATIC.forEach(function (obj) {
+      obj.traverse(function (o) {
+        if (!o.isMesh || keep.has(o)) return;
+        if (o === floor) { o.material = new THREE.ShadowMaterial({ opacity: 0.2 }); o.receiveShadow = true; o.castShadow = false; o.renderOrder = 1; return; }
+        if (o === ground) { o.renderOrder = 1.5; return; }   // soft room shadow, hidden behind the slab
+        if (o.material.transparent) { drop.push(o); return; }
+        o.material = occ; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 1;
+      });
+    });
+    drop.forEach(function (o) { o.parent.remove(o); });
+    cam.az = DEFAULT_CAM.az; cam.pol = DEFAULT_CAM.pol;
+    updateCamera();
+    // over http(s) draw the picture inside WebGL (one opaque layer); file:// (Lively local) uses the <img>
+    if (/^https?:$/.test(location.protocol)) {
+      var tex = new THREE.Texture(bgImg);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true;
+      var plane = new THREE.Mesh(new THREE.PlaneGeometry(VIEW_SCALE, VIEW_SCALE),
+        new THREE.MeshBasicMaterial({ map: tex, depthTest: false, depthWrite: false,
+          // stays in the opaque pass (drawn first), but still alpha-blends the transparent edges
+          blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+          blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }));
+      var dir = new THREE.Vector3().subVectors(camera.position, cam.target.clone().add(cam.pan)).normalize();
+      plane.position.copy(VIEW_TARGET).addScaledVector(dir, -50);
+      plane.quaternion.copy(camera.quaternion);
+      plane.renderOrder = -1;
+      scene.add(plane);
+    } else {
+      document.body.classList.add('baked');
+    }
+    positionBg(); refreshAll();
+  }
+  if (bgImg) {
+    if (bgImg.complete && bgImg.naturalWidth) enableBaked();
+    else bgImg.addEventListener('load', enableBaked);
+  }
+
+  if (params.get('debug') === '1') window.__pf = { scene: scene, renderer: renderer, camera: camera, THREE: THREE };
+
+  // ------------------------------------------------------------------ boot
+  resize();
+  connect();
+  loadTasks();
+  requestAnimationFrame(frame);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { drawBoard(); requestRender(); });
+  setInterval(function () { drawBoard(); requestRender(); }, 60 * 1000);   // board clock
+
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  }
+})();
