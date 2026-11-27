@@ -1112,7 +1112,9 @@
   window.addEventListener('resize', resize);
 
   var pointers = new Map(), lastPinch = null, lastMid = null, lastTap = 0;
+  var LOCK_VIEW = document.body.classList.contains('wallpaper');   // Lively: the view never moves
   canvas.addEventListener('pointerdown', function (e) {
+    if (LOCK_VIEW) return;
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
     if (pointers.size === 1) {
@@ -1149,6 +1151,7 @@
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   canvas.addEventListener('wheel', function (e) {
     e.preventDefault();
+    if (LOCK_VIEW) return;
     cam.zoom = clampZoom(cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9));
     updateCamera(); requestRender();
   }, { passive: false });
