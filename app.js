@@ -882,8 +882,8 @@
   var taddForm = document.getElementById('taddForm'), taddInput = document.getElementById('taddInput');
   taddForm.addEventListener('submit', function (ev) {
     ev.preventDefault();
-    var text = taddInput.value.trim(); if (!text) return;
-    taddInput.value = '';
+    var text = taddInput.value.trim(); if (!text) { taddInput.focus(); return; }
+    taddInput.value = ''; taddInput.blur();
     var id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var task = { op: 'add', id: id, text: text, due: todayStr(), prio: 1, by: 'შენ' };
     if (topic === 'demo') { demoTaskList.push({ id: id, content: text, priority: 1, date: todayStr(), time: '', labels: [] }); rebuildTasks(); return; }

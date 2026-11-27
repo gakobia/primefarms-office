@@ -97,9 +97,10 @@ body.wallpaper button.ui { display: none; }
 #tabs button.on { background: rgba(0, 0, 0, 0.06); color: var(--text); }
 #tabs b { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #1c2420; color: #fff; font-size: 11px; line-height: 18px; }
 #tabs b:empty { display: none; }
-#taddForm { padding: 6px 8px 0; flex: none; }
+#taddForm { padding: 6px 8px 0; flex: none; display: flex; gap: 6px; }
+#taddBtn { flex: none; width: 42px; border: 0; border-radius: 10px; background: #1E453E; color: #fff; font: 700 22px var(--font); cursor: pointer; }
 #taddForm[hidden] { display: none; }
-#taddForm input { width: 100%; border: 1px solid #dde2df; background: #f6f7f7; border-radius: 10px; padding: 9px 12px; font: 14px var(--font); color: var(--text); -webkit-user-select: text; user-select: text; }
+#taddForm input { flex: 1; min-width: 0; width: 100%; border: 1px solid #dde2df; background: #f6f7f7; border-radius: 10px; padding: 9px 12px; font: 16px var(--font); color: var(--text); -webkit-user-select: text; user-select: text; }
 #taddForm input:focus { outline: 2px solid rgba(20,193,111,.4); background: #fff; }
 body.wallpaper #taddForm { display: none; }
 #tasks, #list { overflow: auto; padding: 6px; flex: 1; min-height: 0; }
