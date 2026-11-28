@@ -1,5 +1,5 @@
 /* Service worker: offline app shell. Relay requests are never cached. */
-var CACHE = 'pf-office-v8';
+var CACHE = 'pf-office-v9';
 var SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib/three.min.js', 'img/office.webp', 'img/room.webp', 'manifest.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'img/brand/mark-dark.png'];
 

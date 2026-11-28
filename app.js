@@ -1337,74 +1337,58 @@
   }
   window.addEventListener('resize', resize);
 
-  var pointers = new Map(), lastPinch = null, lastMid = null, lastTap = 0;
-  var LOCK_VIEW = document.body.classList.contains('wallpaper');   // Lively: the view never moves
+  // The view is fixed (no pan / zoom / rotate). A horizontal swipe slides the whole scene
+  // like a page and switches between the office and the personal room.
+  var LOCK_VIEW = document.body.classList.contains('wallpaper');
+  var stageEls = ['scene', 'badges', 'bg'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
+  function setShift(px, ms) {
+    stageEls.forEach(function (el) {
+      el.style.transition = ms ? 'transform ' + ms + 'ms cubic-bezier(.2,.7,.2,1), opacity ' + ms + 'ms' : 'none';
+      if (el.id === 'bg') { el.style.marginLeft = px + 'px'; return; }   // #bg already uses transform for placement
+      el.style.transform = px ? 'translateX(' + px + 'px)' : '';
+    });
+  }
+  var drag = null;
   canvas.addEventListener('pointerdown', function (e) {
-    if (LOCK_VIEW) return;
+    if (LOCK_VIEW || drag) return;
     canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, x0: e.clientX, y0: e.clientY, t0: Date.now(), pan0: cam.pan.clone() });
-    if (pointers.size === 1) {
-      var now = Date.now();
-      if (now - lastTap < 300) { cam.az = DEFAULT_CAM.az; cam.pol = DEFAULT_CAM.pol; cam.zoom = 1; cam.pan.set(0, 0, 0); updateCamera(); requestRender(); }
-      lastTap = now;
-    }
-    lastPinch = null; lastMid = null;
+    drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), dx: 0, horiz: null };
   });
   canvas.addEventListener('pointermove', function (e) {
-    var p = pointers.get(e.pointerId);
-    if (!p) return;
-    var dx = e.clientX - p.x, dy = e.clientY - p.y;
-    p.x = e.clientX; p.y = e.clientY;
-    if (pointers.size === 1) {
-      if (baked || p.button === 2 || e.shiftKey) pan(dx, dy);
-      else {
-        cam.az -= dx * 0.007;
-        cam.pol = Math.min(1.25, Math.max(0.35, cam.pol - dy * 0.005));
-      }
-    } else if (pointers.size === 2) {
-      var pts = Array.from(pointers.values());
-      var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      var mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-      if (lastPinch) cam.zoom = clampZoom(cam.zoom * dist / lastPinch);
-      if (lastMid) pan(mid.x - lastMid.x, mid.y - lastMid.y);
-      lastPinch = dist; lastMid = mid;
-    }
-    updateCamera(); requestRender();
+    if (!drag || e.pointerId !== drag.id) return;
+    var dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+    if (drag.horiz === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) drag.horiz = Math.abs(dx) > Math.abs(dy);
+    if (!drag.horiz) return;
+    var allowed = (SPACE === 'office' && dx < 0) || (SPACE === 'room' && dx > 0);
+    drag.dx = allowed ? dx : dx * 0.15;                 // rubber band when there is nothing on that side
+    setShift(drag.dx, 0);
   });
-  function endPointer(e) {
-    var p = pointers.get(e.pointerId), single = pointers.size === 1;
-    pointers.delete(e.pointerId); lastPinch = null; lastMid = null;
-    // quick horizontal swipe = switch between the office and the personal room
-    if (p && single && e.type === 'pointerup') {
-      var dx = e.clientX - p.x0, dy = e.clientY - p.y0, dt = Date.now() - p.t0;
-      if (dt < 450 && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) {
-        cam.pan.copy(p.pan0); updateCamera(); requestRender();
-        var target = SPACE === 'office' ? 'room' : 'office';
-        if ((dx < 0 && target === 'room') || (dx > 0 && target === 'office')) {
-          document.body.classList.add('swipe-' + (dx < 0 ? 'left' : 'right'));
-          setTimeout(function () { location.href = location.pathname + (target === 'room' ? '?space=room' : '') + location.hash; }, 120);
-        }
-      }
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var d = drag; drag = null;
+    var w = window.innerWidth, dt = Math.max(1, Date.now() - d.t0), v = Math.abs(d.dx) / dt;
+    var allowed = (SPACE === 'office' && d.dx < 0) || (SPACE === 'room' && d.dx > 0);
+    if (e.type === 'pointerup' && d.horiz && allowed && (Math.abs(d.dx) > w * 0.25 || (v > 0.5 && Math.abs(d.dx) > 40))) {
+      var target = SPACE === 'office' ? 'room' : 'office';
+      setShift(d.dx < 0 ? -w : w, 220);
+      try { sessionStorage.setItem('pf_enter', d.dx < 0 ? 'right' : 'left'); } catch (x) {}
+      setTimeout(function () { location.href = location.pathname + (target === 'room' ? '?space=room' : '') + location.hash; }, 200);
+    } else {
+      setShift(0, 220);
     }
   }
-  canvas.addEventListener('pointerup', endPointer);
-  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-  canvas.addEventListener('wheel', function (e) {
-    e.preventDefault();
-    if (LOCK_VIEW) return;
-    cam.zoom = clampZoom(cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9));
-    updateCamera(); requestRender();
-  }, { passive: false });
-  function clampZoom(z) { return Math.min(3.5, Math.max(0.6, z)); }
-  var _r = new THREE.Vector3(), _u = new THREE.Vector3();
-  function pan(dx, dy) {
-    var k = (camera.top - camera.bottom) / window.innerHeight;
-    _r.setFromMatrixColumn(camera.matrix, 0); _u.setFromMatrixColumn(camera.matrix, 1);
-    cam.pan.addScaledVector(_r, -dx * k).addScaledVector(_u, dy * k);
-    if (cam.pan.length() > 10) cam.pan.setLength(10);
-  }
-
+  canvas.addEventListener('wheel', function (e) { e.preventDefault(); }, { passive: false });
+  // slide in from the side we swiped towards
+  (function () {
+    var from = null;
+    try { from = sessionStorage.getItem('pf_enter'); sessionStorage.removeItem('pf_enter'); } catch (x) {}
+    if (!from) return;
+    setShift(from === 'right' ? window.innerWidth : -window.innerWidth, 0);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { setShift(0, 260); }); });
+  })();
 
   // ------------------------------------------------------- Lively support
   window.livelyPropertyListener = function (name, val) {
@@ -1589,7 +1573,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '8';
+  var APP_VERSION = '9';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })

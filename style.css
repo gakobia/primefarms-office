@@ -183,7 +183,3 @@ body.dock-open:not(.portrait) #alert { right: 392px; }
   #bar { font-size: 13px; gap: 8px; }
 }
 
-/* swipe between spaces */
-#scene { transition: transform .15s ease-in, opacity .15s; }
-body.swipe-left #scene { transform: translateX(-30%); opacity: 0; }
-body.swipe-right #scene { transform: translateX(30%); opacity: 0; }
