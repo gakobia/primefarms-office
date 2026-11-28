@@ -1587,6 +1587,22 @@
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { drawBoard(); requestRender(); });
   setInterval(function () { drawBoard(); requestRender(); }, 60 * 1000);   // board clock
 
+  // self-update: Lively never reloads the page by itself, so check for a new version
+  // every 10 minutes and reload when the published version changes
+  var APP_VERSION = '8';
+  function checkVersion() {
+    if (!/^https?:$/.test(location.protocol)) return;
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        if (!j || !j.v || String(j.v) === APP_VERSION) return;
+        var key = 'pf_reload_' + j.v, n = parseInt(store(key) || '0', 10);
+        if (n >= 3) return;                       // never loop if a stale copy keeps coming back
+        store(key, String(n + 1)); location.reload();
+      }).catch(function () {});
+  }
+  setInterval(checkVersion, 10 * 60 * 1000);
+  setTimeout(checkVersion, 15000);
+
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }

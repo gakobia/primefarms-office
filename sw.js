@@ -1,5 +1,5 @@
 /* Service worker: offline app shell. Relay requests are never cached. */
-var CACHE = 'pf-office-v7';
+var CACHE = 'pf-office-v8';
 var SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib/three.min.js', 'img/office.webp', 'img/room.webp', 'manifest.json',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'img/brand/mark-dark.png'];
 
@@ -27,7 +27,8 @@ self.addEventListener('fetch', function (e) {
     return;
   }
   // network first, so updates on GitHub Pages show up; cache as fallback
-  e.respondWith(fetch(req).then(function (res) {
+  if (url.pathname.endsWith('version.json')) return;            // always straight from the network
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then(function (res) {
     if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(req, copy); }); }
     return res;
   }).catch(function () { return caches.match(req, { ignoreSearch: true }).then(function (hit) { return hit || caches.match('index.html'); }); }));
