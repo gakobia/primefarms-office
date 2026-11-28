@@ -970,7 +970,7 @@
       }
     }
     var ev = d.task;
-    if (typeof d.task_add === 'string') ev = { op: 'add', id: 'r' + (msgId || Date.now()), text: d.task_add, agent: d.agent, due: d.due, prio: d.prio, by: d.by };
+    if (typeof d.task_add === 'string') ev = { op: 'add', id: 'r' + (msgId || Date.now()), text: d.task_add, agent: d.agent, due: d.due, prio: d.prio, by: d.by, space: d.space };
     if (ev && typeof ev === 'object' && ev.id) {
       var id = String(ev.id), op = ev.op || 'add';
       if (op === 'add' && ev.text && !rt.items[id] && rt.gone.indexOf(id) < 0) { rt.items[id] = cleanTask(ev, id, ev.by, ts); changed = true; }
