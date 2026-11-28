@@ -91,6 +91,7 @@
     return list;
   }
 
+  var teamSeenAt = 0;
   function handleMessage(raw, time, msgId) {
     var d;
     try { d = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
@@ -112,7 +113,9 @@
     if (d.groups && typeof d.groups === 'object') {
       Object.keys(d.groups).forEach(function (n) { ensureBot(n).group = String(d.groups[n]); });
     }
+    if (d.team && typeof d.team === 'object') { teamSeenAt = Math.max(teamSeenAt, t); handleMessage(d.team, time); }
     if (d.chat && typeof d.chat === 'object') {
+      if (!d.team) teamSeenAt = Math.max(teamSeenAt, t);
       Object.keys(d.chat).forEach(function (n) { ensureBot(n).chat = String(d.chat[n]); });
     }
     if (d.bot) {
@@ -638,9 +641,7 @@
     el.className = 'badge';
     el.innerHTML = '<div class="n"><i></i><span></span></div><div class="s"></div>';
     badgesEl.appendChild(el);
-    el.addEventListener('click', function () {
-      if (b.chat && /^(https?|grokbot):\/\//i.test(b.chat)) window.location.href = b.chat;
-    });
+    el.addEventListener('click', function () { openChat(b); });
 
     root.position.set(SLOTS[0].sx, 0, SLOTS[0].sz);
     b.vis = {
@@ -1000,6 +1001,14 @@
       rtPost({ tasks: list, at: at, v: 2 });
     }, delay || 4000);
   }
+  setInterval(function () {
+    if (!topic || topic === 'demo' || Date.now() - teamSeenAt < 6 * 3600 * 1000) return;
+    var chat = {}, groups = {}, looks = {}, n = 0;
+    bots.forEach(function (b, k) { if (b.chat) { chat[k] = b.chat; n++; } if (b.group) groups[k] = b.group; looks[k] = { shape: b.shape, color: b.color }; });
+    if (!n) return;
+    teamSeenAt = Date.now();
+    setTimeout(function () { rtPost({ team: { chat: chat, groups: groups, looks: looks }, v: 2 }); }, Math.random() * 60000);
+  }, 10 * 60 * 1000);
   // keep a fresh snapshot in the relay (its cache is 12 h): re-post if the last one is older than 6 h
   setInterval(function () {
     if (topic && topic !== 'demo' && Object.keys(rt.items).length && Date.now() - rt.snapAt > 6 * 3600 * 1000) rtScheduleSnapshot(Math.random() * 60000);
@@ -1348,14 +1357,42 @@
       el.style.transform = px ? 'translateX(' + px + 'px)' : '';
     });
   }
+  // tap an agent (or its badge) -> open its chat: Grok Bot (grokbot://, PC app) or Claude (https)
+  var toastEl = null;
+  function toast(msg) {
+    if (!toastEl) { toastEl = document.createElement('div'); toastEl.id = 'toast'; document.body.appendChild(toastEl); }
+    toastEl.textContent = msg; toastEl.classList.add('on');
+    clearTimeout(toastEl._t); toastEl._t = setTimeout(function () { toastEl.classList.remove('on'); }, 2600);
+  }
+  function openChat(b) {
+    var url = b && b.chat;
+    if (!url) { toast(b.name + ': ჩატის ბმული ჯერ არ არის'); return; }
+    if (/^grokbot:\/\//i.test(url)) {
+      if (isMobile) { toast(b.name + ' Grok Bot-შია: იხსნება კომპიუტერზე'); return; }
+      window.location.href = url; return;
+    }
+    if (/^https:\/\//i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
+  }
+  var _ray2 = new THREE.Raycaster(), _ndc = new THREE.Vector2();
+  function botAt(x, y) {
+    _ndc.set(x / window.innerWidth * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    _ray2.setFromCamera(_ndc, camera);
+    var best = null, bestD = Infinity;
+    orderedBots().forEach(function (b) {
+      if (!b.vis) return;
+      var hit = _ray2.intersectObject(b.vis.body, true)[0];
+      if (hit && hit.distance < bestD) { bestD = hit.distance; best = b; }
+    });
+    return best;
+  }
   var drag = null;
   canvas.addEventListener('pointerdown', function (e) {
-    if (LOCK_VIEW || drag) return;
+    if (drag) return;
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: Date.now(), dx: 0, horiz: null };
   });
   canvas.addEventListener('pointermove', function (e) {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag || e.pointerId !== drag.id || LOCK_VIEW) return;
     var dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
     if (drag.horiz === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) drag.horiz = Math.abs(dx) > Math.abs(dy);
     if (!drag.horiz) return;
@@ -1366,6 +1403,11 @@
   function endDrag(e) {
     if (!drag || e.pointerId !== drag.id) return;
     var d = drag; drag = null;
+    if (e.type === 'pointerup' && !d.horiz && Math.abs(e.clientX - d.x0) < 10 && Math.abs(e.clientY - d.y0) < 10 && Date.now() - d.t0 < 600) {
+      var hitBot = botAt(e.clientX, e.clientY); if (hitBot) openChat(hitBot);
+      setShift(0, 0); return;
+    }
+    if (LOCK_VIEW) return;
     var w = window.innerWidth, dt = Math.max(1, Date.now() - d.t0), v = Math.abs(d.dx) / dt;
     var allowed = (SPACE === 'office' && d.dx < 0) || (SPACE === 'room' && d.dx > 0);
     if (e.type === 'pointerup' && d.horiz && allowed && (Math.abs(d.dx) > w * 0.25 || (v > 0.5 && Math.abs(d.dx) > 40))) {
@@ -1573,7 +1615,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '9';
+  var APP_VERSION = '10';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
