@@ -1368,7 +1368,6 @@
     var url = b && b.chat;
     if (!url) { toast(b.name + ': ჩატის ბმული ჯერ არ არის'); return; }
     if (/^grokbot:\/\//i.test(url)) {
-      if (isMobile) { toast(b.name + ' Grok Bot-შია: იხსნება კომპიუტერზე'); return; }
       window.location.href = url; return;
     }
     if (/^https:\/\//i.test(url)) { window.open(url, '_blank', 'noopener'); return; }
@@ -1615,7 +1614,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '10';
+  var APP_VERSION = '11';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
