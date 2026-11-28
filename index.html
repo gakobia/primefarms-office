@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;600;700&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <img id="bg" src="img/office.webp" alt="" decoding="async">
@@ -24,7 +24,8 @@
 <div id="badges"></div>
 
 <header id="bar">
-  <div class="brand"><img src="img/brand/mark-dark.png" alt="" class="logo-mark">Primefarms <span class="hq">HQ</span></div>
+  <div class="brand"><img src="img/brand/mark-dark.png" alt="" class="logo-mark"><span class="bname">Primefarms</span> <span class="hq">HQ</span></div>
+  <nav id="spaces"><a href="#" data-space="office">ოფისი</a><a href="#" data-space="room">ჩემი ოთახი</a></nav>
   <div id="summary"></div>
   <span id="conn" class="conn off" title="კავშირი"></span>
   <button id="btnList" class="ui" aria-label="სია">☰</button>
@@ -60,6 +61,6 @@
 </div>
 
 <script src="lib/three.min.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -24,6 +24,16 @@
 
   var params = new URLSearchParams(location.search);
   if (params.get('wallpaper') === '1') document.body.classList.add('wallpaper');
+  // two spaces: the office (also the Lively wallpaper) and Gio's personal room (app only)
+  var SPACE = (params.get('space') === 'room' && params.get('wallpaper') !== '1') ? 'room' : 'office';
+  document.body.classList.add('space-' + SPACE);
+  var PERSONAL_NAMES = ['პირადი ფინანსისტი'];   // agents that live in the personal room (besides group "Personal")
+  var VIEWS = {
+    office: { az: -0.55, pol: 0.97, target: [0.4, 1.6, -0.2], scale: 22, fit: 1, img: 'img/office.webp' },
+    room:   { az: -0.55, pol: 0.97, target: [0.3, 1.4, -0.3], scale: 17, fit: 0.78, img: 'img/room.webp', bot: 0.8 }
+  };
+  var VIEW = VIEWS[SPACE];
+  (function () { var bgEl = document.getElementById('bg'); if (bgEl && SPACE !== 'office') bgEl.src = VIEW.img; })();
 
   function store(k, v) {
     try {
@@ -68,8 +78,12 @@
     if (b.status === 'working' && b.time && now - b.time > STALE_MS) return 'idle';
     return b.status;
   }
+  function inSpace(b) {
+    var personal = b.group === 'Personal' || PERSONAL_NAMES.indexOf(b.name) >= 0;
+    return SPACE === 'room' ? personal : !personal;
+  }
   function orderedBots() {
-    var list = Array.from(bots.values());
+    var list = Array.from(bots.values()).filter(inSpace);
     if (roster) list.sort(function (a, b) {
       var ia = roster.indexOf(a.name), ib = roster.indexOf(b.name);
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
@@ -158,6 +172,162 @@
     var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
 
+  var ROOM_H, ground, floor, boardCanvas, boardTex, BOARD_W, BOARD_H, board, SLOTS, LOUNGE_SEATS;
+  if (SPACE === 'room') {
+  // ================================================================ personal room
+  // floor x -5..5, z -6..6; wall at z=-6 (vision board + bookshelf), wall with windows at x=+5
+  ROOM_H = 3.4;
+  ground = new THREE.Mesh(new THREE.PlaneGeometry(28, 32),
+    new THREE.MeshBasicMaterial({ map: glowTexture('rgba(0,0,0,0.28)', 'rgba(0,0,0,0)'), transparent: true, depthWrite: false }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(1.0, -0.62, 1.0); scene.add(ground);
+  box(10.5, 0.5, 12.5, '#f1f1f1', 0, -0.33, 0);
+  box(10.5, 0.08, 12.5, '#3c3c3c', 0, -0.06, 0);
+  floor = box(10.2, 0.06, 12.2, '#a97f58', 0, -0.01, 0);
+  floor.castShadow = false;
+  box(10.4, ROOM_H, 0.22, '#e6dccb', 0, ROOM_H / 2, -6.15);     // back wall
+  box(0.22, ROOM_H, 12.4, '#ddd2c0', 5.15, ROOM_H / 2, 0);       // window wall
+  [-3.0, 2.2].forEach(function (wz) {                             // windows
+    box(0.08, 1.75, 1.95, '#ffffff', 5.03, 1.95, wz);
+    var sky = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.6), new THREE.MeshBasicMaterial({ color: 0xbfe0f2 }));
+    sky.rotation.y = -Math.PI / 2; sky.position.set(4.985, 1.95, wz); scene.add(sky);
+    box(0.06, 2.3, 0.35, '#c79f78', 4.95, 1.85, wz - 1.2);       // curtains
+    box(0.06, 2.3, 0.35, '#c79f78', 4.95, 1.85, wz + 1.2);
+  });
+
+  // vision board (live canvas) on the back wall, warm wooden frame
+  boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 1600; boardCanvas.height = 820;
+  boardTex = new THREE.CanvasTexture(boardCanvas);
+  boardTex.colorSpace = THREE.SRGBColorSpace; boardTex.anisotropy = 4;
+  BOARD_W = 4.8; BOARD_H = 4.8 * 820 / 1600;
+  box(BOARD_W + 0.2, BOARD_H + 0.2, 0.08, '#6b4a32', -1.7, 1.95, -5.97);
+  board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_W, BOARD_H), new THREE.MeshBasicMaterial({ map: boardTex }));
+  board.position.set(-1.7, 1.95, -5.92); scene.add(board);
+
+  // bookshelf
+  (function () {
+    var x0 = 2.9, z0 = -5.75;
+    box(2.2, 2.6, 0.04, '#5e412a', x0, 1.3, z0 - 0.19);
+    box(0.06, 2.6, 0.42, '#7a5638', x0 - 1.07, 1.3, z0); box(0.06, 2.6, 0.42, '#7a5638', x0 + 1.07, 1.3, z0);
+    box(2.2, 0.06, 0.42, '#7a5638', x0, 2.6, z0);
+    var cols = ['#b5523b', '#2f6953', '#d9a441', '#3f5f8a', '#8a5a9a', '#e8e1d2', '#1e453e'];
+    for (var sh = 0; sh < 4; sh++) {
+      var y = 0.35 + sh * 0.6;
+      box(2.05, 0.04, 0.38, '#5e412a', x0, y, z0 + 0.03);
+      var bx = x0 - 0.95;
+      for (var k = 0; k < 9; k++) {
+        var w = 0.12 + ((k * 7 + sh * 3) % 4) * 0.03, h = 0.36 + ((k * 5 + sh) % 3) * 0.05;
+        if (bx + w > x0 + 0.95) break;
+        box(w, h, 0.28, cols[(k + sh * 2) % cols.length], bx + w / 2, y + 0.02 + h / 2, z0 + 0.06);
+        bx += w + 0.015;
+      }
+    }
+  })();
+
+  // round study table with 4 chairs (agents work here) + a desk by the window
+  var TC = { x: 0.0, z: -1.9 };
+  cyl(1.05, 1.05, 0.06, '#c39a6b', TC.x, 0.75, TC.z, null, 40);
+  cyl(0.09, 0.09, 0.72, '#4a3526', TC.x, 0.36, TC.z, null, 10);
+  cyl(0.45, 0.45, 0.04, '#4a3526', TC.x, 0.02, TC.z, null, 24);
+  var lightPool = glowTexture('rgba(255,205,130,0.3)', 'rgba(255,205,130,0)');
+  var poolMat = new THREE.MeshBasicMaterial({ map: lightPool, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  var lampR = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.3, 18, 1, true), mat('#2a2a2a', { side: THREE.DoubleSide }));
+  lampR.position.set(TC.x, 2.95, TC.z); scene.add(lampR);
+  var poolR = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), poolMat);
+  poolR.rotation.x = -Math.PI / 2; poolR.position.set(TC.x, 0.785, TC.z); scene.add(poolR);
+
+  SLOTS = [];
+  var screenGlowTex = glowTexture('rgba(255,255,255,0.85)', 'rgba(255,255,255,0)');
+  function addLaptop(sl, lx, lz, ry) {
+    var lap = new THREE.Group();
+    box(0.5, 0.025, 0.34, '#2f3237', 0, 0, 0, lap);
+    var lid = new THREE.Group();
+    box(0.5, 0.32, 0.02, '#2f3237', 0, 0.16, 0, lid);
+    var scr = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.26), new THREE.MeshBasicMaterial({ color: 0x3a3f47 }));
+    scr.position.set(0, 0.16, 0.012); lid.add(scr);
+    lid.position.set(0, 0.01, -0.17); lid.rotation.x = -0.25; lap.add(lid);
+    lap.position.set(lx, 0.79, lz); lap.rotation.y = ry; scene.add(lap);
+    sl.screen = scr;
+    var gl = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({
+      map: screenGlowTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    gl.rotation.x = -Math.PI / 2; gl.position.set(lx, 0.79, lz); gl.visible = false; gl.renderOrder = 3;
+    scene.add(gl); sl.glow = gl;
+  }
+  [Math.PI, Math.PI - 1.25, Math.PI + 1.25, 0].forEach(function (a) {
+    var sl = {}, sa = Math.sin(a), ca = Math.cos(a);
+    sl.sx = TC.x + 1.4 * sa; sl.sz = TC.z + 1.4 * ca;            // chair
+    sl.bx = TC.x + 1.5 * sa; sl.bz = TC.z + 1.5 * ca;            // agent
+    sl.ry = a + Math.PI; sl.sitY = 0.46;
+    var ch = new THREE.Group();
+    box(0.5, 0.06, 0.5, '#8a6040', 0, 0.44, 0, ch);
+    box(0.5, 0.5, 0.06, '#8a6040', 0, 0.72, 0.24, ch);
+    [[-0.21, -0.21], [0.21, -0.21], [-0.21, 0.21], [0.21, 0.21]].forEach(function (p) { box(0.05, 0.44, 0.05, '#5e412a', p[0], 0.22, p[1], ch); });
+    ch.position.set(sl.sx, 0, sl.sz); ch.rotation.y = a; scene.add(ch);
+    addLaptop(sl, TC.x + 0.55 * sa, TC.z + 0.55 * ca, a);
+    SLOTS.push(sl);
+  });
+  // desk under the first window
+  (function () {
+    box(0.8, 0.06, 1.7, '#c39a6b', 4.45, 0.75, -3.0);
+    box(0.06, 0.72, 0.06, '#4a3526', 4.1, 0.36, -3.8); box(0.06, 0.72, 0.06, '#4a3526', 4.1, 0.36, -2.2);
+    box(0.06, 0.72, 0.06, '#4a3526', 4.8, 0.36, -3.8); box(0.06, 0.72, 0.06, '#4a3526', 4.8, 0.36, -2.2);
+    var sl = { sx: 3.55, sz: -3.0, bx: 3.5, bz: -3.0, ry: Math.PI / 2, sitY: 0.46 };
+    var ch = new THREE.Group();
+    box(0.5, 0.06, 0.5, '#2d2d30', 0, 0.44, 0, ch);
+    box(0.06, 0.55, 0.5, '#2d2d30', -0.24, 0.74, 0, ch);
+    cyl(0.03, 0.03, 0.42, '#1b1b1b', 0, 0.21, 0, ch, 8);
+    ch.position.set(sl.sx, 0, sl.sz); scene.add(ch);
+    addLaptop(sl, 4.35, -3.0, -Math.PI / 2);
+    SLOTS.push(sl);
+  })();
+
+  // lounge: rug, sofa (faces the camera side), reading armchair + floor lamp, bean bag
+  var rugR = new THREE.Mesh(new THREE.CircleGeometry(2.2, 40), mat('#7c8a6a'));
+  rugR.rotation.x = -Math.PI / 2; rugR.position.set(0.9, 0.025, 3.9); rugR.receiveShadow = true; scene.add(rugR);
+  (function () {
+    var g = new THREE.Group();
+    box(0.95, 0.4, 2.8, '#b9876a', 0, 0.25, 0, g);
+    box(0.3, 0.7, 2.8, '#a87458', 0.38, 0.55, 0, g);
+    box(0.95, 0.5, 0.22, '#a87458', 0, 0.35, -1.45, g);
+    box(0.95, 0.5, 0.22, '#a87458', 0, 0.35, 1.45, g);
+    g.position.set(2.85, 0, 4.0); scene.add(g);
+  })();
+  (function () {                                                    // reading armchair
+    var g = new THREE.Group();
+    box(0.9, 0.42, 0.85, '#2f6953', 0, 0.24, 0, g);
+    box(0.9, 0.75, 0.2, '#2f6953', 0, 0.55, -0.4, g);
+    box(0.16, 0.55, 0.85, '#2f6953', -0.45, 0.32, 0, g);
+    box(0.16, 0.55, 0.85, '#2f6953', 0.45, 0.32, 0, g);
+    g.position.set(-1.3, 0, 3.4); g.rotation.y = Math.PI / 2; scene.add(g);
+  })();
+  cyl(0.03, 0.03, 1.6, '#2a2a2a', -1.5, 0.8, 2.5, null, 8);         // floor lamp
+  var shadeL = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 0.3, 20, 1, true), mat('#f3e6cc', { side: THREE.DoubleSide }));
+  shadeL.position.set(-1.5, 1.65, 2.5); scene.add(shadeL);
+  cyl(0.22, 0.22, 0.03, '#2a2a2a', -1.5, 0.015, 2.5);
+  cyl(0.3, 0.3, 0.04, '#c39a6b', 0.9, 0.42, 4.0); cyl(0.04, 0.04, 0.4, '#4a3526', 0.9, 0.2, 4.0, null, 8);   // coffee table
+  var ballR = shade(new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), mat('#f4f4f4')));
+  ballR.position.set(-0.25, 0.24, 4.95); scene.add(ballR);
+  var bean = shade(new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), mat('#c8102e')));
+  bean.scale.set(1, 0.55, 1); bean.position.set(0.7, 0.27, 5.6); scene.add(bean);
+
+  // plants
+  (function () {
+    function plantR(x, z, s) {
+      cyl(0.28 * s, 0.22 * s, 0.5 * s, '#c9b8a3', x, 0.25 * s, z);
+      var leaf = mat('#3d7f45', { flatShading: true });
+      [[0, 1.0, 0, 0.36], [0.2, 0.85, 0.12, 0.28], [-0.18, 0.88, -0.1, 0.3], [0.04, 1.25, -0.05, 0.25]].forEach(function (p) {
+        var m = shade(new THREE.Mesh(new THREE.IcosahedronGeometry(p[3] * s, 0), leaf));
+        m.position.set(x + p[0] * s, p[1] * s, z + p[2] * s); scene.add(m);
+      });
+    }
+    plantR(-4.4, -5.4, 1.1); plantR(4.4, -0.4, 0.9); plantR(4.4, 5.4, 1.1); plantR(-4.4, 5.3, 0.9);
+  })();
+
+  LOUNGE_SEATS = [
+    { x: 2.62, z: 3.2, ry: -Math.PI / 2, y: 0.45 }, { x: 2.62, z: 4.0, ry: -Math.PI / 2, y: 0.45 }, { x: 2.62, z: 4.8, ry: -Math.PI / 2, y: 0.45 },
+    { x: -1.25, z: 3.4, ry: Math.PI / 2, y: 0.45 }, { x: 0.7, z: 5.55, ry: Math.PI, y: 0.4 }
+  ];
+  } else {
   // room: floor x -6..6, z -8..8; solid wall at z=-8, glass wall at x=+6
   var ROOM_H = 3.6;
   // soft shadow of the whole room on the background
@@ -335,6 +505,8 @@
     { x: -0.62, z: 4.6, ry: Math.PI / 2, y: 0.47 }, { x: 0.4, z: 7.08, ry: Math.PI, y: 0.47 }
   ];
 
+  }
+
   var STATIC = scene.children.slice();   // everything built so far is static furniture
 
   // ------------------------------------------------------------- bot looks
@@ -435,6 +607,7 @@
   function buildVisual(b) {
     var root = new THREE.Group();
     var body = bodyFor(b.shape, b.color);
+    body.scale.setScalar(VIEW.bot || 1);
     root.add(body);
     var sh = new THREE.Mesh(new THREE.CircleGeometry(0.42, 20), shadowMat);
     sh.rotation.x = -Math.PI / 2; sh.position.y = 0.02;
@@ -472,7 +645,7 @@
     root.position.set(SLOTS[0].sx, 0, SLOTS[0].sz);
     b.vis = {
       root: root, body: body, mark: mark, markMat: markMat, hands: hands, kind: '', ring: ring, ringMat: ringMat, el: el,
-      key: b.shape + b.color, pos: root.position.clone(), target: new THREE.Vector3(), ry: 0, targetRy: 0, sit: 0, placed: false, h: body.userData.h
+      key: b.shape + b.color, pos: root.position.clone(), target: new THREE.Vector3(), ry: 0, targetRy: 0, sit: 0, placed: false, h: body.userData.h * (VIEW.bot || 1)
     };
   }
   function disposeVisual(v) {
@@ -513,10 +686,11 @@
       });
     }
     Object.keys(KNOWN).forEach(function (n) {               // core team is always in the office
+      if ((SPACE === 'room') !== (PERSONAL_NAMES.indexOf(n) >= 0)) return;
       ensureBot(n);
       if (roster && roster.indexOf(n) < 0) roster.push(n);
     });
-    if (!roster) roster = Object.keys(KNOWN);
+    if (!roster) roster = Object.keys(KNOWN).filter(function (n) { return bots.has(n); });
   }
 
   function refreshAll() {
@@ -535,14 +709,14 @@
       var v = b.vis, desk = SLOTS[Math.min(i, SLOTS.length - 1)];
       var atDesk = b.eff === 'working' || b.eff === 'waiting_user' || b.eff === 'error';
       if (atDesk) {
-        v.target.set(desk.bx, 0, desk.sz);
+        v.target.set(desk.bx, 0, desk.bz != null ? desk.bz : desk.sz);
         v.targetRy = desk.ry;               // face the laptop
-        v.sit = 0.42;                       // pouf height
+        v.sit = desk.sitY || 0.42;          // pouf / chair height
         if (b.eff === 'waiting_user') v.targetRy = camAz;   // turn to the viewer
       } else {
         var s = LOUNGE_SEATS[seat];
         if (s) { v.target.set(s.x, 0, s.z); v.targetRy = s.ry; v.sit = s.y; }
-        else { var k = seat - LOUNGE_SEATS.length; v.target.set(-0.4 + (k % 4) * 1.1, 0, 2.2 + Math.floor(k / 4) * 1.0); v.targetRy = camAz; v.sit = 0; }
+        else { var k = seat - LOUNGE_SEATS.length; if (SPACE === 'room') v.target.set(-2.8 + (k % 4) * 0.9, 0, 0.9 + Math.floor(k / 4) * 0.9); else v.target.set(-0.4 + (k % 4) * 1.1, 0, 2.2 + Math.floor(k / 4) * 1.0); v.targetRy = camAz; v.sit = 0; }
         seat++;
       }
       if (!v.placed) { v.root.position.copy(v.target); v.root.rotation.y = v.targetRy; v.placed = true; }
@@ -592,9 +766,8 @@
     g.fillStyle = '#B0E38A'; g.fillRect(0, 0, W, 10);
     g.textBaseline = 'alphabetic';
     g.fillStyle = '#ffffff'; g.font = '700 66px ' + FONT;
-    g.fillText('Primefarms', 56, 98);
-    var pw = g.measureText('Primefarms ').width;
-    g.fillStyle = '#F9F871'; g.fillText('HQ', 56 + pw, 98);
+    if (SPACE === 'room') { g.fillText('ჩემი ოთახი', 56, 98); }
+    else { g.fillText('Primefarms', 56, 98); var pw = g.measureText('Primefarms ').width; g.fillStyle = '#F9F871'; g.fillText('HQ', 56 + pw, 98); }
     g.font = '500 40px ' + FONT; g.fillStyle = '#9fc7b2'; g.textAlign = 'right';
     g.fillText(hhmm(new Date()) + (topic === 'demo' ? '  · დემო' : ''), W - 56, 96);
     g.textAlign = 'left';
@@ -701,6 +874,14 @@
   }
   function setConn(s) { connState = s; connEl.className = 'conn ' + s; renderUI(); }
 
+  Array.prototype.forEach.call(document.querySelectorAll('#spaces a'), function (a) {
+    var sp = a.getAttribute('data-space');
+    a.classList.toggle('on', sp === SPACE);
+    a.addEventListener('click', function (ev) {
+      ev.preventDefault(); if (sp === SPACE) return;
+      location.href = location.pathname + (sp === 'room' ? '?space=room' : '') + location.hash;
+    });
+  });
   var dockEl = document.getElementById('dock');
   document.getElementById('btnList').addEventListener('click', function () {
     dockEl.hidden = !dockEl.hidden; store('pf_dock', dockEl.hidden ? 'off' : null);
@@ -772,7 +953,8 @@
   function cleanTask(o, id, by, ts) {
     var due = /^\d{4}-\d{2}-\d{2}/.test(o.due || '') ? String(o.due).slice(0, 16) : (o.due === 'today' ? ymd(new Date(ts)) : '');
     return { id: String(id), text: String(o.text || '').slice(0, 300), agent: o.agent ? String(o.agent) : '',
-      due: due, prio: Math.min(4, Math.max(1, parseInt(o.prio, 10) || 1)), by: String(o.by || by || ''), ts: ts };
+      due: due, prio: Math.min(4, Math.max(1, parseInt(o.prio, 10) || 1)), by: String(o.by || by || ''), ts: ts,
+      space: o.space === 'personal' ? 'personal' : '' };
   }
   var rtDirty = false;
   function applyTaskMsg(d, msgId, ts) {
@@ -824,7 +1006,7 @@
   function rtTasksForView() {
     var today = todayStr();
     return Object.keys(rt.items).map(function (k) { return rt.items[k]; })
-      .filter(function (t) { return !t.due || t.due.slice(0, 10) <= today; })
+      .filter(function (t) { return (!t.due || t.due.slice(0, 10) <= today) && ((t.space === 'personal') === (SPACE === 'room')); })
       .map(function (t) {
         return { id: t.id, src: 'relay', content: t.text, priority: t.prio, date: t.due ? t.due.slice(0, 10) : '', time: t.due && t.due.length > 10 ? t.due.slice(11, 16) : '',
           labels: t.agent ? [agentLabel(t.agent)] : [], by: t.by };
@@ -859,7 +1041,7 @@
   var demoTaskList = null, tdTasks = [];
   function rebuildTasks() {
     var base = topic === 'demo' ? (demoTaskList || (demoTaskList = demoTasks())) : rtTasksForView();
-    tasks = base.concat(tdTasks);
+    tasks = base.concat(SPACE === 'room' ? [] : tdTasks);
     if (tasksState !== 'auth' && tasksState !== 'error') tasksState = topic === 'demo' ? 'demo' : 'ok';
     afterTasks();
   }
@@ -876,6 +1058,12 @@
   function afterTasks() { sortTasks(); renderTasks(); refreshAll(); }
   function demoTasks() {
     var t = todayStr(), yd = ymd(new Date(Date.now() - 86400000));
+    if (SPACE === 'room') return [
+      { id: 'p1', content: 'ესპანურის გაკვეთილი: 1 სტატია', priority: 3, date: t, time: '', labels: ['ესპანური'] },
+      { id: 'p2', content: 'წიგნი: 20 გვერდი', priority: 2, date: t, time: '', labels: [] },
+      { id: 'p3', content: 'ვარჯიში 30 წუთი', priority: 4, date: t, time: '19:00', labels: [] },
+      { id: 'p4', content: 'პორტფელის კვირის მიმოხილვა', priority: 2, date: yd, time: '', labels: ['ინვესტიციები'] }
+    ];
     return [
       { id: 'd1', content: 'კლიენტისთვის ინვოისის გაგზავნა', priority: 4, date: yd, time: '', labels: ['Primefarms_ERP'] },
       { id: 'd2', content: 'შეხვედრის მომზადება მომწოდებელთან', priority: 4, date: t, time: '15:00', labels: [] },
@@ -917,6 +1105,7 @@
     taddInput.value = ''; taddInput.blur();
     var id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var task = { op: 'add', id: id, text: text, due: todayStr(), prio: 1, by: 'შენ' };
+    if (SPACE === 'room') task.space = 'personal';
     if (topic === 'demo') { demoTaskList.push({ id: id, content: text, priority: 1, date: todayStr(), time: '', labels: [] }); rebuildTasks(); return; }
     applyTaskMsg({ task: task }, null, Date.now()); rebuildTasks();
     rtPost({ task: task }); rtScheduleSnapshot();
@@ -1081,12 +1270,16 @@
   // ----------------------------------------------------------------- demo
   function startDemo() {
     setConn('demo');
-    var names = ['Liverbird', 'Tommy', 'Primefarms ERP', 'პირადი ფინანსისტი'];
+    var names = SPACE === 'room' ? ['ესპანური', 'ინვესტიციები', 'Thinking Big'] : ['Liverbird', 'Tommy', 'Primefarms ERP', 'პირადი ფინანსისტი'];
+    if (SPACE === 'room') handleMessage({ groups: { 'ესპანური': 'Personal', 'ინვესტიციები': 'Personal', 'Thinking Big': 'Personal' },
+      looks: { 'ესპანური': { shape: 'bubble', color: '#E8553D' }, 'ინვესტიციები': { shape: 'hexagon', color: '#2BB3B1' }, 'Thinking Big': { shape: 'drop', color: '#C9B03A' } } });
     var steps = {
       'Liverbird': ['ფოსტის დახარისხება', 'AZUD-ის პასუხის მომზადება', 'დღის გეგმა'],
       'Tommy': ['„სარწყავი სისტემები“ SEO', 'ბლოგის სტატია', 'ქივორდების ანალიზი'],
       'Primefarms ERP': ['Form 2 ექსპორტი', 'საწყობის ნაშთები', 'ინვოისის შაბლონი'],
-      'პირადი ფინანსისტი': ['თვის ხარჯები', 'ბიუჯეტის განახლება', 'ანგარიშების შეჯერება']
+      'პირადი ფინანსისტი': ['თვის ხარჯები', 'ბიუჯეტის განახლება', 'ანგარიშების შეჯერება'],
+      'ესპანური': ['სტატია: La Liga', 'ლექსიკის ქვიზი', 'გრამატიკა'], 'ინვესტიციები': ['პორტფელის მიმოხილვა', 'კომპანიის ანალიზი', 'ბაზრის სიახლეები'],
+      'Thinking Big': ['კვირის მიზნები', 'წიგნის კონსპექტი', 'იდეების სია']
     };
     var seq = ['working', 'working', 'idle', 'waiting_user', 'working', 'done'];
     handleMessage({ roster: names });
@@ -1105,12 +1298,12 @@
   }
 
   // ---------------------------------------------------------------- camera
-  var cam = { az: -0.55, pol: 0.97, zoom: 1, target: new THREE.Vector3(0.4, 1.6, -0.2), pan: new THREE.Vector3() };
+  var cam = { az: VIEW.az, pol: VIEW.pol, zoom: 1, target: new THREE.Vector3(VIEW.target[0], VIEW.target[1], VIEW.target[2]), pan: new THREE.Vector3() };
   var DEFAULT_CAM = { az: cam.az, pol: cam.pol, zoom: 1 };
   function updateCamera() {
     var w = window.innerWidth, h = window.innerHeight, aspect = w / h;
     var portrait = aspect < 0.8;
-    var half = Math.max(8.9, (portrait ? 10.2 : 11.6) / aspect) / cam.zoom;
+    var half = Math.max(8.9, (portrait ? 10.2 : 11.6) / aspect) * VIEW.fit / cam.zoom;
     // portrait: draw the room in the upper part, the status list docks below
     var k = portrait ? 0.3 : 0;
     camera.left = -half * aspect; camera.right = half * aspect;
@@ -1148,7 +1341,7 @@
   canvas.addEventListener('pointerdown', function (e) {
     if (LOCK_VIEW) return;
     canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, x0: e.clientX, y0: e.clientY, t0: Date.now(), pan0: cam.pan.clone() });
     if (pointers.size === 1) {
       var now = Date.now();
       if (now - lastTap < 300) { cam.az = DEFAULT_CAM.az; cam.pol = DEFAULT_CAM.pol; cam.zoom = 1; cam.pan.set(0, 0, 0); updateCamera(); requestRender(); }
@@ -1177,7 +1370,22 @@
     }
     updateCamera(); requestRender();
   });
-  function endPointer(e) { pointers.delete(e.pointerId); lastPinch = null; lastMid = null; }
+  function endPointer(e) {
+    var p = pointers.get(e.pointerId), single = pointers.size === 1;
+    pointers.delete(e.pointerId); lastPinch = null; lastMid = null;
+    // quick horizontal swipe = switch between the office and the personal room
+    if (p && single && e.type === 'pointerup') {
+      var dx = e.clientX - p.x0, dy = e.clientY - p.y0, dt = Date.now() - p.t0;
+      if (dt < 450 && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) {
+        cam.pan.copy(p.pan0); updateCamera(); requestRender();
+        var target = SPACE === 'office' ? 'room' : 'office';
+        if ((dx < 0 && target === 'room') || (dx > 0 && target === 'office')) {
+          document.body.classList.add('swipe-' + (dx < 0 ? 'left' : 'right'));
+          setTimeout(function () { location.href = location.pathname + (target === 'room' ? '?space=room' : '') + location.hash; }, 120);
+        }
+      }
+    }
+  }
   canvas.addEventListener('pointerup', endPointer);
   canvas.addEventListener('pointercancel', endPointer);
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -1252,11 +1460,11 @@
       v.ring.position.x = p.x; v.ring.position.z = p.z;
       var typing = v.kind === 'typing' && !walking;
       v.hands[0].visible = v.hands[1].visible = typing;
-      v.body.scale.y = 1;
+      var bs = VIEW.bot || 1; v.body.scale.y = bs;
       if (typing) {                                    // tap-tap on the keyboard
         v.hands[0].position.y = 0.43 + Math.max(0, Math.sin(t / 70)) * 0.05;
         v.hands[1].position.y = 0.43 + Math.max(0, Math.sin(t / 70 + Math.PI)) * 0.05;
-        v.body.scale.y = 1 + 0.015 * Math.sin(t / 140);
+        v.body.scale.y = bs * (1 + 0.015 * Math.sin(t / 140));
       }
       if (v.kind === 'dots') {
         v.markMat.map = ICONS.dots[Math.floor(t / 450) % 3];
@@ -1310,7 +1518,7 @@
   // img/office.webp is rendered by blender/build_office.py with the same ortho camera.
   // When it loads, furniture becomes invisible depth-only occluders; bots, laptop
   // screens and the status board are still drawn live on top of the picture.
-  var VIEW_SCALE = 22, VIEW_TARGET = new THREE.Vector3(0.4, 1.6, -0.2);
+  var VIEW_SCALE = VIEW.scale, VIEW_TARGET = new THREE.Vector3(VIEW.target[0], VIEW.target[1], VIEW.target[2]);
   var bgImg = document.getElementById('bg'), baked = false, _bg = new THREE.Vector3();
   function positionBg() {
     if (!bgImg || !baked || !document.body.classList.contains('baked')) return;

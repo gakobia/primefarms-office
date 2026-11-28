@@ -15,7 +15,10 @@ SIZE = int(arg('--size', '2400'))
 SAMPLES = int(arg('--samples', '128'))
 
 # ---- camera (keep in sync with app.js VIEW) ----
+SCENE = arg('--scene', 'office')
 VIEW = dict(az=-0.55, pol=0.97, target=(0.4, 1.6, -0.2), scale=22.0, dist=40.0)
+if SCENE == 'room':
+    VIEW = dict(az=-0.55, pol=0.97, target=(0.3, 1.4, -0.3), scale=17.0, dist=40.0)
 
 def B(x, y, z):            # three.js -> blender coords
     return Vector((x, -z, y))
@@ -154,132 +157,135 @@ M = dict(
     bulb=mat('#ffe2b0', 0.5, emit='#ffd9a0', emit_str=30.0),
 )
 
-ROOM_H = 3.6
-# slab + floor + walls
-box(12.5, 0.5, 16.5, M['slab'], 0, -0.33, 0, bevel=0.02)
-box(12.5, 0.08, 16.5, M['rim'], 0, -0.06, 0, bevel=0.005)
-box(12.2, 0.06, 16.2, wood_mat(), 0, -0.01, 0, bevel=0.003, name='floor')
-box(12.4, ROOM_H, 0.22, M['wall'], 0, ROOM_H / 2, -8.15, bevel=0.01)
-box(12.4, 0.14, 0.24, M['skirt'], 0, 0.07, -8.0)
+if SCENE == 'room':
+    exec(open(os.path.join(HERE, 'room_scene.py'), encoding='utf-8').read())
+else:
+    ROOM_H = 3.6
+    # slab + floor + walls
+    box(12.5, 0.5, 16.5, M['slab'], 0, -0.33, 0, bevel=0.02)
+    box(12.5, 0.08, 16.5, M['rim'], 0, -0.06, 0, bevel=0.005)
+    box(12.2, 0.06, 16.2, wood_mat(), 0, -0.01, 0, bevel=0.003, name='floor')
+    box(12.4, ROOM_H, 0.22, M['wall'], 0, ROOM_H / 2, -8.15, bevel=0.01)
+    box(12.4, 0.14, 0.24, M['skirt'], 0, 0.07, -8.0)
 
-# glass wall
-gz = -8.0
-while gz <= 8.01:
-    box(0.14, ROOM_H, 0.12, M['black'], 6.12, ROOM_H / 2, gz, bevel=0.01)
-    if gz < 8:
-        box(0.05, ROOM_H - 0.2, 1.88, M['navy'], 6.12, ROOM_H / 2, gz + 1, bevel=0.0)
-    gz += 2.0
-box(0.16, 0.12, 16.2, M['black'], 6.12, ROOM_H, 0)
-box(0.16, 0.12, 16.2, M['black'], 6.12, 0.06, 0)
+    # glass wall
+    gz = -8.0
+    while gz <= 8.01:
+        box(0.14, ROOM_H, 0.12, M['black'], 6.12, ROOM_H / 2, gz, bevel=0.01)
+        if gz < 8:
+            box(0.05, ROOM_H - 0.2, 1.88, M['navy'], 6.12, ROOM_H / 2, gz + 1, bevel=0.0)
+        gz += 2.0
+    box(0.16, 0.12, 16.2, M['black'], 6.12, ROOM_H, 0)
+    box(0.16, 0.12, 16.2, M['black'], 6.12, 0.06, 0)
 
-# radiator
-rx = -5.5
-while rx <= -4.7:
-    box(0.1, 1.6, 0.1, M['radiator'], rx, 1.25, -7.95, bevel=0.02); rx += 0.16
+    # radiator
+    rx = -5.5
+    while rx <= -4.7:
+        box(0.1, 1.6, 0.1, M['radiator'], rx, 1.25, -7.95, bevel=0.02); rx += 0.16
 
-# brand posters + "Primefarms | HQ" sign on the back wall
-for px, rel in ((-3.95, 'posters/poster-irrigation-2x3.jpg'), (-2.75, 'posters/poster-automation-2x3.jpg'), (-1.55, 'posters/poster-fertigation-2x3.jpg')):
-    box(1.03, 1.505, 0.05, mat('#1E453E', 0.5), px, 1.7, -8.01, bevel=0.008)
-    img_plane(rel, 0.95, 1.425, px, 1.7, -7.983, name='poster')
-box(2.68, 0.73, 0.06, mat('#1E453E', 0.45), -2.75, 3.0, -8.01, bevel=0.01)
-img_plane('wall/sign-primefarms-hq-4x1.png', 2.6, 0.65, -2.75, 3.0, -7.978, rough=0.4, name='hqsign')
+    # brand posters + "Primefarms | HQ" sign on the back wall
+    for px, rel in ((-3.95, 'posters/poster-irrigation-2x3.jpg'), (-2.75, 'posters/poster-automation-2x3.jpg'), (-1.55, 'posters/poster-fertigation-2x3.jpg')):
+        box(1.03, 1.505, 0.05, mat('#1E453E', 0.5), px, 1.7, -8.01, bevel=0.008)
+        img_plane(rel, 0.95, 1.425, px, 1.7, -7.983, name='poster')
+    box(2.68, 0.73, 0.06, mat('#1E453E', 0.45), -2.75, 3.0, -8.01, bevel=0.01)
+    img_plane('wall/sign-primefarms-hq-4x1.png', 2.6, 0.65, -2.75, 3.0, -7.978, rough=0.4, name='hqsign')
 
-# status TV (the live board is drawn by the web page on top)
-BOARD_W = 6.2; BOARD_H = 6.2 * 820 / 1600
-box(BOARD_W + 0.18, BOARD_H + 0.18, 0.1, M['tvframe'], 2.55, 2.05, -7.96, bevel=0.01)
-box(BOARD_W, BOARD_H, 0.01, M['screen'], 2.55, 2.05, -7.905, bevel=0)
+    # status TV (the live board is drawn by the web page on top)
+    BOARD_W = 6.2; BOARD_H = 6.2 * 820 / 1600
+    box(BOARD_W + 0.18, BOARD_H + 0.18, 0.1, M['tvframe'], 2.55, 2.05, -7.96, bevel=0.01)
+    box(BOARD_W, BOARD_H, 0.01, M['screen'], 2.55, 2.05, -7.905, bevel=0)
 
-# tables, lamps, poufs, laptops
-TABLES = [-2.7, 1.5]
-SEAT_Z = [-6.2, -4.2, -2.2, -0.2]
-for tx in TABLES:
-    box(1.5, 0.07, 8.4, M['table'], tx, 0.76, -3.2, bevel=0.02)
-    for lz in (-7.1, 0.7):
-        for lx in (-0.6, 0.6):
-            box(0.06, 0.74, 0.06, M['black'], tx + lx, 0.37, lz, bevel=0.01)
-    for pz in (-5.2, -1.2):
-        cyl(0.0, 0.22, 0.26, M['black'], tx, 3.05, pz, caps=False, name='lamp')
-        cyl(0.012, 0.012, 0.6, M['black'], tx, 3.48, pz, seg=8, name='wire')
-        sphere(0.07, M['bulb'], tx, 2.93, pz, name='bulb')
-        L = bpy.data.lights.new('pend', 'SPOT'); L.energy = 260; L.color = (1.0, 0.78, 0.55)
-        L.spot_size = math.radians(110); L.spot_blend = 0.6; L.shadow_soft_size = 0.12
-        lo = bpy.data.objects.new('pend', L); col.objects.link(lo); lo.location = B(tx, 2.9, pz)
-        lo.rotation_euler = (0, 0, 0)       # spot points down (-Z) by default
-        P = bpy.data.lights.new('fill', 'POINT'); P.energy = 25; P.color = (1.0, 0.8, 0.6); P.shadow_soft_size = 0.1
-        po = bpy.data.objects.new('fill', P); col.objects.link(po); po.location = B(tx, 3.12, pz)
-
-for s in (1, -1):
+    # tables, lamps, poufs, laptops
+    TABLES = [-2.7, 1.5]
+    SEAT_Z = [-6.2, -4.2, -2.2, -0.2]
     for tx in TABLES:
-        for z in SEAT_Z:
-            sx = tx + s * 1.02
-            cyl(0.27, 0.29, 0.42, M['pouf'], sx, 0.21, z, name='pouf')
-            lap = empty('lap', loc=(tx + s * 0.36, 0.81, z), ry=s * math.pi / 2)
-            box(0.52, 0.025, 0.36, M['laptop'], 0, 0, 0, parent=lap, bevel=0.008)
-            lid = empty('lid', parent=lap, loc=(0, 0.01, -0.18), rx=-0.25)
-            box(0.52, 0.34, 0.02, M['laptop'], 0, 0.17, 0, parent=lid, bevel=0.006)
-            box(0.46, 0.28, 0.004, M['screen'], 0, 0.17, 0.012, parent=lid, bevel=0)
+        box(1.5, 0.07, 8.4, M['table'], tx, 0.76, -3.2, bevel=0.02)
+        for lz in (-7.1, 0.7):
+            for lx in (-0.6, 0.6):
+                box(0.06, 0.74, 0.06, M['black'], tx + lx, 0.37, lz, bevel=0.01)
+        for pz in (-5.2, -1.2):
+            cyl(0.0, 0.22, 0.26, M['black'], tx, 3.05, pz, caps=False, name='lamp')
+            cyl(0.012, 0.012, 0.6, M['black'], tx, 3.48, pz, seg=8, name='wire')
+            sphere(0.07, M['bulb'], tx, 2.93, pz, name='bulb')
+            L = bpy.data.lights.new('pend', 'SPOT'); L.energy = 260; L.color = (1.0, 0.78, 0.55)
+            L.spot_size = math.radians(110); L.spot_blend = 0.6; L.shadow_soft_size = 0.12
+            lo = bpy.data.objects.new('pend', L); col.objects.link(lo); lo.location = B(tx, 2.9, pz)
+            lo.rotation_euler = (0, 0, 0)       # spot points down (-Z) by default
+            P = bpy.data.lights.new('fill', 'POINT'); P.energy = 25; P.color = (1.0, 0.8, 0.6); P.shadow_soft_size = 0.1
+            po = bpy.data.objects.new('fill', P); col.objects.link(po); po.location = B(tx, 3.12, pz)
 
-# kitchen counter + stools
-box(0.95, 0.95, 4.4, M['counter'], 5.35, 0.475, 1.4, bevel=0.02)
-box(1.05, 0.06, 4.5, M['countertop'], 5.35, 0.98, 1.4, bevel=0.01)
-box(0.3, 0.3, 0.3, M['black'], 5.35, 1.16, -0.4, bevel=0.03)
-box(0.03, 0.8, 4.3, mat('#1E453E', 0.4), 4.865, 0.5, 1.4, bevel=0.005)
-img_plane('wall/wall-logo-ka-white-transparent-4096.png', 2.4, 0.6, 4.845, 0.52, 1.4, ry=-math.pi / 2, rough=0.35, alpha=True, name='counterlogo')
-box(0.22, 0.14, 0.04, mat('#f2f2f2', 0.3), 5.35, 1.03, 3.0, bevel=0.01)
-for z in (-0.1, 1.4, 2.9):
-    cyl(0.2, 0.2, 0.06, M['leather'], 4.45, 0.72, z)
-    cyl(0.03, 0.03, 0.7, M['black'], 4.45, 0.36, z, seg=10)
-    cyl(0.16, 0.16, 0.02, M['black'], 4.45, 0.02, z)
+    for s in (1, -1):
+        for tx in TABLES:
+            for z in SEAT_Z:
+                sx = tx + s * 1.02
+                cyl(0.27, 0.29, 0.42, M['pouf'], sx, 0.21, z, name='pouf')
+                lap = empty('lap', loc=(tx + s * 0.36, 0.81, z), ry=s * math.pi / 2)
+                box(0.52, 0.025, 0.36, M['laptop'], 0, 0, 0, parent=lap, bevel=0.008)
+                lid = empty('lid', parent=lap, loc=(0, 0.01, -0.18), rx=-0.25)
+                box(0.52, 0.34, 0.02, M['laptop'], 0, 0.17, 0, parent=lid, bevel=0.006)
+                box(0.46, 0.28, 0.004, M['screen'], 0, 0.17, 0.012, parent=lid, bevel=0)
 
-# lounge
-me = bpy.data.meshes.new('rug'); bm = bmesh.new()
-bmesh.ops.create_circle(bm, cap_ends=True, segments=96, radius=2.5)
-uv = bm.loops.layers.uv.new()
-for f in bm.faces:
-    for l in f.loops: l[uv].uv = (l.vert.co.x / 5.0 + 0.5, l.vert.co.y / 5.0 + 0.5)
-bm.to_mesh(me); bm.free()
-rug_m = img_mat('pattern/pattern-topo.png', 0.95)
-link('rug', me, rug_m, None, (0.9, 0.037, 5.4))
-cyl(2.5, 2.5, 0.025, mat('#1a3b35', 0.9), 0.9, 0.02, 5.4, seg=96, name='rugedge')
-sofa = empty('sofa', loc=(3.0, 0, 5.4))
-box(1.0, 0.4, 3.2, M['sofa'], 0, 0.3, 0, parent=sofa, bevel=0.06)
-box(0.3, 0.75, 3.2, M['sofa2'], 0.4, 0.55, 0, parent=sofa, bevel=0.08)
-box(1.0, 0.55, 0.25, M['sofa2'], 0, 0.38, -1.65, parent=sofa, bevel=0.08)
-box(1.0, 0.55, 0.25, M['sofa2'], 0, 0.38, 1.65, parent=sofa, bevel=0.08)
-for cz in (-0.8, 0.0, 0.8):
-    box(0.18, 0.42, 0.62, mat('#bfbcb6', 0.9), 0.2, 0.68, cz, parent=sofa, bevel=0.07)
-def armchair(x, z, rot):
-    g = empty('arm', loc=(x, 0, z), ry=rot)
-    box(0.95, 0.42, 0.9, M['leather'], 0, 0.26, 0, parent=g, bevel=0.06)
-    box(0.95, 0.7, 0.22, M['leather'], 0, 0.55, -0.42, parent=g, bevel=0.06)
-    box(0.18, 0.55, 0.9, M['leather'], -0.47, 0.34, 0, parent=g, bevel=0.05)
-    box(0.18, 0.55, 0.9, M['leather'], 0.47, 0.34, 0, parent=g, bevel=0.05)
-armchair(-0.7, 4.6, math.pi / 2)
-armchair(0.4, 7.2, math.pi)
-cyl(0.6, 0.6, 0.05, M['ctable'], 1.0, 0.5, 5.4, seg=48)
-cyl(0.06, 0.06, 0.48, M['black'], 1.0, 0.25, 5.4, seg=12)
-box(0.25, 0.04, 0.18, mat('#6a8fb3', 0.5), 1.1, 0.545, 5.3, bevel=0.005)
+    # kitchen counter + stools
+    box(0.95, 0.95, 4.4, M['counter'], 5.35, 0.475, 1.4, bevel=0.02)
+    box(1.05, 0.06, 4.5, M['countertop'], 5.35, 0.98, 1.4, bevel=0.01)
+    box(0.3, 0.3, 0.3, M['black'], 5.35, 1.16, -0.4, bevel=0.03)
+    box(0.03, 0.8, 4.3, mat('#1E453E', 0.4), 4.865, 0.5, 1.4, bevel=0.005)
+    img_plane('wall/wall-logo-ka-white-transparent-4096.png', 2.4, 0.6, 4.845, 0.52, 1.4, ry=-math.pi / 2, rough=0.35, alpha=True, name='counterlogo')
+    box(0.22, 0.14, 0.04, mat('#f2f2f2', 0.3), 5.35, 1.03, 3.0, bevel=0.01)
+    for z in (-0.1, 1.4, 2.9):
+        cyl(0.2, 0.2, 0.06, M['leather'], 4.45, 0.72, z)
+        cyl(0.03, 0.03, 0.7, M['black'], 4.45, 0.36, z, seg=10)
+        cyl(0.16, 0.16, 0.02, M['black'], 4.45, 0.02, z)
 
-# plants
-def plant(x, z, s=1.0):
-    cyl(0.32 * s, 0.26 * s, 0.6 * s, M['pot'], x, 0.3 * s, z)
-    cyl(0.025, 0.025, 0.8 * s, M['trunk'], x, 0.9 * s, z, seg=6)
-    blobs = [(0, 1.5, 0, 0.42), (0.25, 1.3, 0.15, 0.32), (-0.22, 1.32, -0.12, 0.34), (0.05, 1.78, -0.08, 0.3),
-             (0.18, 1.62, -0.2, 0.26), (-0.15, 1.6, 0.2, 0.27)]
-    for i, (px, py, pz, r) in enumerate(blobs):
-        ico(r * s, M['leaf'] if i % 2 == 0 else M['leaf2'], x + px * s, py * s, z + pz * s)
-plant(-5.3, -7.3); plant(5.3, -7.2); plant(5.2, 4.3, 1.15); plant(-5.3, 7.2, 0.9)
+    # lounge
+    me = bpy.data.meshes.new('rug'); bm = bmesh.new()
+    bmesh.ops.create_circle(bm, cap_ends=True, segments=96, radius=2.5)
+    uv = bm.loops.layers.uv.new()
+    for f in bm.faces:
+        for l in f.loops: l[uv].uv = (l.vert.co.x / 5.0 + 0.5, l.vert.co.y / 5.0 + 0.5)
+    bm.to_mesh(me); bm.free()
+    rug_m = img_mat('pattern/pattern-topo.png', 0.95)
+    link('rug', me, rug_m, None, (0.9, 0.037, 5.4))
+    cyl(2.5, 2.5, 0.025, mat('#1a3b35', 0.9), 0.9, 0.02, 5.4, seg=96, name='rugedge')
+    sofa = empty('sofa', loc=(3.0, 0, 5.4))
+    box(1.0, 0.4, 3.2, M['sofa'], 0, 0.3, 0, parent=sofa, bevel=0.06)
+    box(0.3, 0.75, 3.2, M['sofa2'], 0.4, 0.55, 0, parent=sofa, bevel=0.08)
+    box(1.0, 0.55, 0.25, M['sofa2'], 0, 0.38, -1.65, parent=sofa, bevel=0.08)
+    box(1.0, 0.55, 0.25, M['sofa2'], 0, 0.38, 1.65, parent=sofa, bevel=0.08)
+    for cz in (-0.8, 0.0, 0.8):
+        box(0.18, 0.42, 0.62, mat('#bfbcb6', 0.9), 0.2, 0.68, cz, parent=sofa, bevel=0.07)
+    def armchair(x, z, rot):
+        g = empty('arm', loc=(x, 0, z), ry=rot)
+        box(0.95, 0.42, 0.9, M['leather'], 0, 0.26, 0, parent=g, bevel=0.06)
+        box(0.95, 0.7, 0.22, M['leather'], 0, 0.55, -0.42, parent=g, bevel=0.06)
+        box(0.18, 0.55, 0.9, M['leather'], -0.47, 0.34, 0, parent=g, bevel=0.05)
+        box(0.18, 0.55, 0.9, M['leather'], 0.47, 0.34, 0, parent=g, bevel=0.05)
+    armchair(-0.7, 4.6, math.pi / 2)
+    armchair(0.4, 7.2, math.pi)
+    cyl(0.6, 0.6, 0.05, M['ctable'], 1.0, 0.5, 5.4, seg=48)
+    cyl(0.06, 0.06, 0.48, M['black'], 1.0, 0.25, 5.4, seg=12)
+    box(0.25, 0.04, 0.18, mat('#6a8fb3', 0.5), 1.1, 0.545, 5.3, bevel=0.005)
 
-# glass display case
-case = empty('case', loc=(5.0, 0, 7.1))
-box(1.3, 0.12, 1.3, M['black'], 0, 0.06, 0, parent=case, bevel=0.01)
-box(1.2, 0.04, 1.2, M['glow'], 0, 0.14, 0, parent=case, bevel=0)
-for px, pz in ((-0.6, -0.6), (0.6, -0.6), (-0.6, 0.6), (0.6, 0.6)):
-    box(0.05, 2.0, 0.05, M['black'], px, 1.08, pz, parent=case, bevel=0)
-box(1.3, 0.1, 1.3, M['black'], 0, 2.1, 0, parent=case, bevel=0.01)
-box(1.18, 1.9, 1.18, M['glass'], 0, 1.1, 0, parent=case, bevel=0)
-GL = bpy.data.lights.new('caseglow', 'POINT'); GL.energy = 30; GL.shadow_soft_size = 0.3
-go = bpy.data.objects.new('caseglow', GL); col.objects.link(go); go.location = B(5.0, 0.6, 7.1)
+    # plants
+    def plant(x, z, s=1.0):
+        cyl(0.32 * s, 0.26 * s, 0.6 * s, M['pot'], x, 0.3 * s, z)
+        cyl(0.025, 0.025, 0.8 * s, M['trunk'], x, 0.9 * s, z, seg=6)
+        blobs = [(0, 1.5, 0, 0.42), (0.25, 1.3, 0.15, 0.32), (-0.22, 1.32, -0.12, 0.34), (0.05, 1.78, -0.08, 0.3),
+                 (0.18, 1.62, -0.2, 0.26), (-0.15, 1.6, 0.2, 0.27)]
+        for i, (px, py, pz, r) in enumerate(blobs):
+            ico(r * s, M['leaf'] if i % 2 == 0 else M['leaf2'], x + px * s, py * s, z + pz * s)
+    plant(-5.3, -7.3); plant(5.3, -7.2); plant(5.2, 4.3, 1.15); plant(-5.3, 7.2, 0.9)
+
+    # glass display case
+    case = empty('case', loc=(5.0, 0, 7.1))
+    box(1.3, 0.12, 1.3, M['black'], 0, 0.06, 0, parent=case, bevel=0.01)
+    box(1.2, 0.04, 1.2, M['glow'], 0, 0.14, 0, parent=case, bevel=0)
+    for px, pz in ((-0.6, -0.6), (0.6, -0.6), (-0.6, 0.6), (0.6, 0.6)):
+        box(0.05, 2.0, 0.05, M['black'], px, 1.08, pz, parent=case, bevel=0)
+    box(1.3, 0.1, 1.3, M['black'], 0, 2.1, 0, parent=case, bevel=0.01)
+    box(1.18, 1.9, 1.18, M['glass'], 0, 1.1, 0, parent=case, bevel=0)
+    GL = bpy.data.lights.new('caseglow', 'POINT'); GL.energy = 30; GL.shadow_soft_size = 0.3
+    go = bpy.data.objects.new('caseglow', GL); col.objects.link(go); go.location = B(5.0, 0.6, 7.1)
 
 # ---------------------------------------------------------------- lights + world
 sun_d = bpy.data.lights.new('sun', 'SUN'); sun_d.energy = 1.6; sun_d.angle = math.radians(6)
@@ -325,6 +331,6 @@ if ext == '.webp':
     r.image_settings.quality = 88
 r.filepath = OUT
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, 'office.blend'))
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, SCENE + '.blend'))
 bpy.ops.render.render(write_still=True)
 print('RENDERED', OUT)

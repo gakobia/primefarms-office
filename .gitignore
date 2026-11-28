@@ -1,7 +1,7 @@
 # brand source package (originals, fonts scripts) - only the used, resized files in img/brand are published
 assets/
 # local working files
-blender/office.blend
+blender/*.blend
 blender/*.blend1
 screenshots/
 img/test.png
