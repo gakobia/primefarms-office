@@ -489,8 +489,39 @@
 
   // ---------------------------------------------------------- sync visuals
   var camAz = 0;
+  // The relay forgets messages after 12 h, so agents that were quiet overnight (and the
+  // roster/looks messages) would vanish. Keep the last known team on this device and
+  // always show the core agents.
+  var AG_KEY = 'pf_agents', agSaveTimer = null;
+  function saveAgents() {
+    clearTimeout(agSaveTimer);
+    agSaveTimer = setTimeout(function () {
+      if (!topic || topic === 'demo') return;
+      var out = { roster: roster, bots: {} };
+      bots.forEach(function (b, n) { out.bots[n] = { color: b.color, shape: b.shape, group: b.group, chat: b.chat, status: b.status, step: b.step, time: b.time }; });
+      store(AG_KEY, JSON.stringify(out));
+    }, 1500);
+  }
+  function restoreAgents() {
+    var o = null;
+    try { o = JSON.parse(store(AG_KEY) || 'null'); } catch (e) {}
+    if (o && o.bots) {
+      if (Array.isArray(o.roster)) roster = o.roster.slice();
+      Object.keys(o.bots).forEach(function (n) {
+        var b = ensureBot(n), d = o.bots[n] || {};
+        ['color', 'shape', 'group', 'chat', 'status', 'step', 'time'].forEach(function (k) { if (d[k] != null) b[k] = d[k]; });
+      });
+    }
+    Object.keys(KNOWN).forEach(function (n) {               // core team is always in the office
+      ensureBot(n);
+      if (roster && roster.indexOf(n) < 0) roster.push(n);
+    });
+    if (!roster) roster = Object.keys(KNOWN);
+  }
+
   function refreshAll() {
     var now = Date.now();
+    saveAgents();
     var list = orderedBots();
     var seat = 0;
     list.forEach(function (b, i) {
@@ -978,6 +1009,7 @@
   function resetBots() {
     Array.from(bots.keys()).forEach(removeBot);
     roster = null;
+    if (topic && topic !== 'demo') restoreAgents();
   }
   window.addEventListener('hashchange', function () {
     var t = topicFromHash();
@@ -1339,6 +1371,7 @@
 
   // ------------------------------------------------------------------ boot
   resize();
+  if (topic && topic !== 'demo') restoreAgents();
   connect();
   loadTasks();
   requestAnimationFrame(frame);
