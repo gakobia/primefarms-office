@@ -960,7 +960,8 @@
   function applyTaskMsg(d, msgId, ts) {
     if (msgId && rtSeen(msgId)) return false;
     var changed = false;
-    if (Array.isArray(d.tasks)) {
+    // snapshots from old page versions (no v:2) dropped the personal-space flag, so they are ignored
+    if (Array.isArray(d.tasks) && (d.v || 0) >= 2) {
       var at = (d.at ? d.at * 1000 : ts);
       rt.snapAt = Math.max(rt.snapAt, at);
       if (at > rt.at) {
@@ -975,7 +976,7 @@
       var id = String(ev.id), op = ev.op || 'add';
       if (op === 'add' && ev.text && !rt.items[id] && rt.gone.indexOf(id) < 0) { rt.items[id] = cleanTask(ev, id, ev.by, ts); changed = true; }
       if (op === 'assign' && rt.items[id]) { rt.items[id].agent = ev.agent ? String(ev.agent) : ''; changed = true; }
-      if (op === 'edit' && rt.items[id]) { if (ev.text) rt.items[id].text = String(ev.text).slice(0, 300); if (ev.due != null) rt.items[id].due = cleanTask(ev, id, '', ts).due; if (ev.prio) rt.items[id].prio = cleanTask(ev, id, '', ts).prio; changed = true; }
+      if (op === 'edit' && rt.items[id]) { if (ev.text) rt.items[id].text = String(ev.text).slice(0, 300); if (ev.due != null) rt.items[id].due = cleanTask(ev, id, '', ts).due; if (ev.prio) rt.items[id].prio = cleanTask(ev, id, '', ts).prio; if (ev.space != null) rt.items[id].space = ev.space === 'personal' ? 'personal' : ''; changed = true; }
       if (op === 'done' || op === 'delete') { if (rt.items[id]) { delete rt.items[id]; changed = true; } rtGone(id); }
       rt.at = Math.max(rt.at, ts);
     }
@@ -996,7 +997,7 @@
       var list = Object.keys(rt.items).map(function (k) { return rt.items[k]; });
       var at = Math.floor(Date.now() / 1000);
       rt.at = Math.max(rt.at, at * 1000); rt.snapAt = at * 1000; rtSave();
-      rtPost({ tasks: list, at: at });
+      rtPost({ tasks: list, at: at, v: 2 });
     }, delay || 4000);
   }
   // keep a fresh snapshot in the relay (its cache is 12 h): re-post if the last one is older than 6 h
