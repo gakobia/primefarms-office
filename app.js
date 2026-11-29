@@ -80,6 +80,7 @@
   function effStatus(b, now) {
     var st = b.status;
     if (st === 'working' && b.time && now - b.time > STALE_MS) st = 'idle';
+    if (b.name === 'Claude Code' && typeof claudeSessions !== 'undefined' && waitingSessions(now).length) return 'waiting_user';
     if (st === 'idle' || st === 'done' || (st === 'working' && b.step === 'ჩატში გპასუხობს…' && now - b.time > 60000)) {
       var h = (typeof chats !== 'undefined' && chats && chats[b.name]) || [];
       var last = h.length ? h[h.length - 1].ts : 0;
@@ -101,6 +102,21 @@
   }
 
   var teamSeenAt = 0;
+  // Claude Code sessions (from the hook): which ones wait for Gio, on what topic, and why
+  var CS_KEY = 'pf_claude_sessions';
+  var claudeSessions = (function () { try { return JSON.parse(store(CS_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  function waitingSessions(now) {
+    return Object.keys(claudeSessions).map(function (k) { return claudeSessions[k]; })
+      .filter(function (c) { return c.state === 'waiting' && now - c.ts < 8 * 3600 * 1000; })
+      .sort(function (a, b) { return a.ts - b.ts; });
+  }
+  function waitLines(b, now) {        // one line per waiting Claude session, else the agent's own step
+    if (b.name === 'Claude Code') {
+      var ws = waitingSessions(now);
+      if (ws.length) return ws.map(function (c) { return { who: 'Claude · ' + c.title, what: c.need || 'შენს პასუხს ელოდება' }; });
+    }
+    return [{ who: b.name, what: (b.eff === 'error' ? 'შეცდომა: ' : '') + (b.step || STATUS_LABEL[b.eff]) }];
+  }
   function handleMessage(raw, time, msgId) {
     var d;
     try { d = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
@@ -127,6 +143,14 @@
     if (d.chat && typeof d.chat === 'object') {
       if (!d.team) teamSeenAt = Math.max(teamSeenAt, t);
       Object.keys(d.chat).forEach(function (n) { ensureBot(n).chat = String(d.chat[n]); });
+    }
+    if (d.bot === 'Claude Code' && d.session && d.session.id) {
+      var cs = d.session, prev = claudeSessions[cs.id] || {};
+      claudeSessions[cs.id] = { id: String(cs.id), title: String(cs.title || prev.title || 'Claude').slice(0, 90),
+        need: cs.need ? String(cs.need).slice(0, 90) : '', state: String(cs.state || ''), ts: t };
+      var ks = Object.keys(claudeSessions);
+      if (ks.length > 40) ks.sort(function (a, b) { return claudeSessions[a].ts - claudeSessions[b].ts; }).slice(0, ks.length - 40).forEach(function (k) { delete claudeSessions[k]; });
+      store(CS_KEY, JSON.stringify(claudeSessions));
     }
     if (d.bot) {
       var name = String(d.bot);
@@ -784,15 +808,17 @@
     g.fillText(hhmm(new Date()) + (topic === 'demo' ? '  · დემო' : ''), W - 56, 96);
     g.textAlign = 'left';
 
-    var y = 140, waiting = list.filter(function (b) { return b.eff === 'waiting_user' || b.eff === 'error'; });
+    var y = 140, nowB = Date.now(), waiting = [];
+    list.filter(function (b) { return b.eff === 'waiting_user' || b.eff === 'error'; }).forEach(function (b) { waiting = waiting.concat(waitLines(b, nowB)); });
+    waiting = waiting.slice(0, 5);
     if (waiting.length) {
       var bh = 78 + waiting.length * 56;
       g.fillStyle = '#FFA41C'; roundRect(g, 40, y, W - 80, bh, 18); g.fill();
       g.fillStyle = '#2a1800'; g.font = '700 44px ' + FONT;
       g.fillText('⏸ გელოდება (' + waiting.length + ')', 72, y + 56);
       g.font = '500 38px ' + FONT;
-      waiting.forEach(function (b, i) {
-        var line = b.name + ' — ' + (b.eff === 'error' ? 'შეცდომა: ' : '') + (b.step || STATUS_LABEL[b.eff]);
+      waiting.forEach(function (l, i) {
+        var line = l.who + ' — ' + l.what;
         g.fillText(fit(g, line, W - 160), 72, y + 110 + i * 56);
       });
       y += bh + 34;
@@ -869,8 +895,9 @@
       (e.length ? ' · <b class="w">' + e.length + ' შეცდომა</b>' : '') + ' · ' + list.length + ' აგენტი';
     var attn = q.concat(e);
     if (attn.length) {
+      var nowA = Date.now();
       alertEl.innerHTML = '⏸ გელოდება:' + attn.map(function (b) {
-        return '<span class="item"><b>' + esc(b.name) + '</b> — ' + esc(b.step || STATUS_LABEL[b.eff]) + '</span>';
+        return waitLines(b, nowA).map(function (l) { return '<span class="item"><b>' + esc(l.who) + '</b> — ' + esc(l.what) + '</span>'; }).join('');
       }).join('');
       alertEl.hidden = false;
     } else alertEl.hidden = true;
@@ -1704,7 +1731,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '14';
+  var APP_VERSION = '15';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
