@@ -211,6 +211,15 @@ body.portrait #chat { left: 0; right: 0; top: auto; bottom: 0; width: auto; heig
 #chatForm button { width: 42px; border: 0; border-radius: 50%; background: #1E453E; color: #fff; font-size: 17px; cursor: pointer; }
 body.wallpaper #chat { display: none; }
 
-.mcopy { border: 0; background: transparent; color: inherit; opacity: .7; font: 600 10.5px var(--font); padding: 0 0 0 6px; cursor: pointer; text-decoration: underline; }
+.mcopy { border: 0; background: transparent; color: inherit; opacity: .55; padding: 0 0 0 6px; cursor: pointer; vertical-align: -3px; line-height: 1; font-size: 12px; }
+.mcopy:hover { opacity: 1; } .mcopy.ok { opacity: 1; font-weight: 700; }
 #list .row[data-agent] { cursor: pointer; }
 #list .row[data-agent]:active { background: rgba(0,0,0,.05); }
+
+.mimg { display: block; max-width: 100%; max-height: 220px; border-radius: 10px; margin-bottom: 6px; }
+.mimgph { font-size: 13px; opacity: .8; margin-bottom: 4px; }
+#chatImgPrev { position: relative; padding: 8px 8px 0; flex: none; }
+#chatImgPrev[hidden] { display: none; }
+#chatImgPrev img { max-height: 90px; border-radius: 8px; display: block; }
+#chatImgPrev button { position: absolute; top: 2px; left: 4px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; cursor: pointer; }
+#chatAttach { width: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }

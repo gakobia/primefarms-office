@@ -138,6 +138,7 @@
     if (d.groups && typeof d.groups === 'object') {
       Object.keys(d.groups).forEach(function (n) { ensureBot(n).group = String(d.groups[n]); });
     }
+    if (d.imgc) return;                                 // photo chunks are only for the listener
     if (d.talk && typeof d.talk === 'object') { applyTalk(d.talk, t); return; }
     if (d.team && typeof d.team === 'object') { teamSeenAt = Math.max(teamSeenAt, t); handleMessage(d.team, time); }
     if (d.chat && typeof d.chat === 'object') {
@@ -1428,6 +1429,7 @@
   // a listener on Gio's PC answers with {"talk":{"id","re":<msg id>,"from":<agent>,"text"}}.
   // History is kept on this device (localStorage) because the relay forgets after 12 h.
   var CHAT_KEY = 'pf_chat';
+  var COPY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
   var chats = (function () { try { return JSON.parse(store(CHAT_KEY) || '{}') || {}; } catch (e) { return {}; } })();
   var chatEl = document.getElementById('chat'), chatLog = document.getElementById('chatLog');
   var chatInput = document.getElementById('chatInput'), chatName = document.getElementById('chatName');
@@ -1455,7 +1457,7 @@
       chatSave();
       if (changed && chatWith !== agent && t.text) toast(agent + ': ' + String(t.text).slice(0, 80));
     } else if (t.to) {                              // a message Gio sent (maybe from another device)
-      changed = chatAdd(String(t.to), { id: String(t.id), who: 'me', text: String(t.text || '').slice(0, 2000), ts: ts, pending: true });
+      changed = chatAdd(String(t.to), { id: String(t.id), who: 'me', text: String(t.text || '').slice(0, 2000), ts: ts, pending: true, img: t.img ? String(t.img) : '' });
     }
     if (changed && chatWith) renderChat();
     if (changed) refreshAll();
@@ -1466,8 +1468,9 @@
     var list = chats[chatWith] || [], now = Date.now();
     var waiting = list.some(function (m) { return m.who === 'me' && m.pending && now - m.ts < 30 * 60 * 1000; });
     var html = list.map(function (m) {
-      return '<div class="msg ' + m.who + '" data-id="' + esc(m.id) + '">' + esc(m.text) + '<small>' + fmtTime(m.ts) + (m.who === 'me' && m.pending ? ' · გაგზავნილია' : '') +
-        ' <button type="button" class="mcopy" data-copy="' + esc(m.id) + '">კოპირება</button></small></div>';
+      var pic = m.thumb ? '<img class="mimg" src="' + m.thumb + '" alt="">' : (m.img ? '<div class="mimgph">🖼 ფოტო</div>' : '');
+      return '<div class="msg ' + m.who + '" data-id="' + esc(m.id) + '">' + pic + esc(m.text) + '<small>' + fmtTime(m.ts) + (m.who === 'me' && m.pending ? ' · გაგზავნილია' : '') +
+        (m.text ? ' <button type="button" class="mcopy" data-copy="' + esc(m.id) + '" aria-label="კოპირება">' + COPY_SVG + '</button>' : '') + '</small></div>';
     }).join('');
     if (waiting) html += '<div class="msg bot typing">' + esc(chatWith) + ' წერს…</div>';
     chatLog.innerHTML = html || '<div class="cempty">მისწერე ' + esc(chatWith) + '-ს.<br>პასუხს გაგცემს, როცა კომპიუტერი ჩართულია.</div>';
@@ -1490,7 +1493,7 @@
   chatLog.addEventListener('click', function (ev) {
     var btn = ev.target.closest('[data-copy]'); if (!btn || !chatWith) return;
     var m = (chats[chatWith] || []).filter(function (x) { return x.id === btn.getAttribute('data-copy'); })[0]; if (!m) return;
-    var done = function () { toast('დაკოპირდა'); };
+    var done = function () { btn.innerHTML = '✓'; btn.classList.add('ok'); setTimeout(function () { btn.innerHTML = COPY_SVG; btn.classList.remove('ok'); }, 1300); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(m.text).then(done, function () { fallbackCopy(m.text); done(); });
     else { fallbackCopy(m.text); done(); }
   });
@@ -1506,19 +1509,70 @@
     var row = ev.target.closest('[data-agent]'); if (!row || LOCK_VIEW) return;
     var b = bots.get(row.getAttribute('data-agent')); if (b) openChatPanel(b);
   });
+  // photos: compressed in the browser and sent through the relay in small chunks
+  // (the relay only takes text messages up to 4 KB and forgets them after 12 h)
+  var pendingImg = null;                                   // { full: base64 jpeg, thumb: dataURL }
+  var imgPrev = document.getElementById('chatImgPrev'), imgFile = document.getElementById('chatFile');
+  function loadImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), im = new Image();
+      im.onload = function () { URL.revokeObjectURL(url); resolve(im); };
+      im.onerror = reject; im.src = url;
+    });
+  }
+  function jpeg(im, maxSide, q) {
+    var k = Math.min(1, maxSide / Math.max(im.naturalWidth, im.naturalHeight));
+    var c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  }
+  function setPendingImage(file) {
+    if (!file || !/^image\//.test(file.type)) return;
+    loadImage(file).then(function (im) {
+      var side = 1100, q = 0.62, d = jpeg(im, side, q);
+      while (d.length > 60000 && side > 420) { side = Math.round(side * 0.82); q = Math.max(0.45, q - 0.04); d = jpeg(im, side, q); }
+      pendingImg = { full: d.split(',')[1], thumb: jpeg(im, 260, 0.6) };
+      imgPrev.innerHTML = '<img src="' + pendingImg.thumb + '" alt=""><button type="button" id="chatImgX" aria-label="მოხსნა">✕</button>';
+      imgPrev.hidden = false;
+      document.getElementById('chatImgX').onclick = function () { pendingImg = null; imgPrev.hidden = true; imgPrev.innerHTML = ''; };
+    }).catch(function () { toast('ფოტო ვერ წავიკითხე'); });
+  }
+  document.getElementById('chatAttach').addEventListener('click', function () { imgFile.value = ''; imgFile.click(); });
+  imgFile.addEventListener('change', function () { setPendingImage(imgFile.files && imgFile.files[0]); });
+  chatInput.addEventListener('paste', function (ev) {
+    var items = (ev.clipboardData && ev.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) if (items[i].kind === 'file' && /^image\//.test(items[i].type)) { setPendingImage(items[i].getAsFile()); ev.preventDefault(); return; }
+  });
+  function sendChunks(imgId, b64) {
+    var size = 3600, n = Math.ceil(b64.length / size), i = 0;
+    function next() {
+      if (i >= n) return Promise.resolve(n);
+      var part = { imgc: { id: imgId, i: i, n: n, d: b64.slice(i * size, (i + 1) * size) } };
+      i++;
+      return rtPost(part).then(next);
+    }
+    return next();
+  }
   document.getElementById('chatForm').addEventListener('submit', function (ev) {
     ev.preventDefault();
-    var text = chatInput.value.trim(); if (!text || !chatWith) return;
-    chatInput.value = '';
+    var text = chatInput.value.trim(), img = pendingImg;
+    if ((!text && !img) || !chatWith) return;
+    chatInput.value = ''; pendingImg = null; imgPrev.hidden = true; imgPrev.innerHTML = '';
     var id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    var msg = { id: id, to: chatWith, from: 'Gio', text: text, ts: Math.floor(Date.now() / 1000), space: SPACE === 'room' ? 'personal' : '' };
-    chatAdd(chatWith, { id: id, who: 'me', text: text, ts: Date.now(), pending: true });
+    var to = chatWith;
+    var msg = { id: id, to: to, from: 'Gio', text: text, ts: Math.floor(Date.now() / 1000), space: SPACE === 'room' ? 'personal' : '' };
+    chatAdd(to, { id: id, who: 'me', text: text, ts: Date.now(), pending: true, thumb: img ? img.thumb : '', img: img ? 'i' + id : '' });
     renderChat();
     if (topic === 'demo') {
-      setTimeout(function () { applyTalk({ id: 'r' + id, re: id, from: chatWith, text: 'დემო პასუხი: მივიღე „' + text + '“' }, Date.now()); }, 1200);
+      setTimeout(function () { applyTalk({ id: 'r' + id, re: id, from: to, text: 'დემო პასუხი: მივიღე' + (img ? ' ფოტო' : '') + (text ? ' „' + text + '“' : '') }, Date.now()); }, 1200);
       return;
     }
-    rtPost({ talk: msg });
+    if (!img) { rtPost({ talk: msg }); return; }
+    chatSt.textContent = 'ფოტო იგზავნება…';
+    sendChunks('i' + id, img.full).then(function (n) {
+      msg.img = 'i' + id; msg.imgN = n;
+      return rtPost({ talk: msg });
+    }).then(function () { renderChat(); });
   });
   setInterval(function () { if (chatWith) renderChat(); }, 60 * 1000);
 
@@ -1752,7 +1806,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '16';
+  var APP_VERSION = '17';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
