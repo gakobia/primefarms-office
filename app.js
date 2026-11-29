@@ -903,7 +903,7 @@
     } else alertEl.hidden = true;
     listEl.innerHTML = list.map(function (b) {
       var ago = b.time ? Math.round((Date.now() - b.time) / 60000) : null;
-      return '<div class="row"><span class="sw" style="background:' + esc(b.color) + '"></span><div class="t"><b>' + esc(b.name) +
+      return '<div class="row" data-agent="' + esc(b.name) + '"><span class="sw" style="background:' + esc(b.color) + '"></span><div class="t"><b>' + esc(b.name) +
         (b.role ? ' <small style="color:#7a867f;font-weight:400">' + esc(b.role) + '</small>' : '') + '</b><span>' +
         esc(b.step || '—') + (ago != null ? ' · ' + (ago < 1 ? 'ახლა' : ago + ' წთ წინ') : '') + '</span></div>' +
         '<span class="st ' + b.eff + '">' + STATUS_LABEL[b.eff] + '</span></div>';
@@ -1466,7 +1466,8 @@
     var list = chats[chatWith] || [], now = Date.now();
     var waiting = list.some(function (m) { return m.who === 'me' && m.pending && now - m.ts < 30 * 60 * 1000; });
     var html = list.map(function (m) {
-      return '<div class="msg ' + m.who + '">' + esc(m.text) + '<small>' + fmtTime(m.ts) + (m.who === 'me' && m.pending ? ' · გაგზავნილია' : '') + '</small></div>';
+      return '<div class="msg ' + m.who + '" data-id="' + esc(m.id) + '">' + esc(m.text) + '<small>' + fmtTime(m.ts) + (m.who === 'me' && m.pending ? ' · გაგზავნილია' : '') +
+        ' <button type="button" class="mcopy" data-copy="' + esc(m.id) + '">კოპირება</button></small></div>';
     }).join('');
     if (waiting) html += '<div class="msg bot typing">' + esc(chatWith) + ' წერს…</div>';
     chatLog.innerHTML = html || '<div class="cempty">მისწერე ' + esc(chatWith) + '-ს.<br>პასუხს გაგცემს, როცა კომპიუტერი ჩართულია.</div>';
@@ -1485,6 +1486,26 @@
     if (!isMobile) chatInput.focus();
   }
   document.getElementById('chatClose').addEventListener('click', function () { chatEl.hidden = true; chatWith = null; });
+  // copy a message (long-press selection is unreliable in the iOS home-screen app)
+  chatLog.addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-copy]'); if (!btn || !chatWith) return;
+    var m = (chats[chatWith] || []).filter(function (x) { return x.id === btn.getAttribute('data-copy'); })[0]; if (!m) return;
+    var done = function () { toast('დაკოპირდა'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(m.text).then(done, function () { fallbackCopy(m.text); done(); });
+    else { fallbackCopy(m.text); done(); }
+  });
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta);
+    ta.select(); ta.setSelectionRange(0, text.length);
+    try { document.execCommand('copy'); } catch (e) {}
+    ta.remove();
+  }
+  // tap an agent in the bottom list -> chat with it
+  listEl.addEventListener('click', function (ev) {
+    var row = ev.target.closest('[data-agent]'); if (!row || LOCK_VIEW) return;
+    var b = bots.get(row.getAttribute('data-agent')); if (b) openChatPanel(b);
+  });
   document.getElementById('chatForm').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var text = chatInput.value.trim(); if (!text || !chatWith) return;
@@ -1731,7 +1752,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '15';
+  var APP_VERSION = '16';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
