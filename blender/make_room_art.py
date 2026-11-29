@@ -64,6 +64,24 @@ for x in (0, 2160):
 center(d, 70, 'L I V E R P O O L', font(FB, 150), WHITE)
 im.save(os.path.join(OUT, 'scarf.png'))
 
+# poster 4: "GERRARD 8" - typographic tribute (no photos, no crests)
+im = Image.new('RGB', (1200, 1800), RED); d = ImageDraw.Draw(im)
+for k in range(0, 1800, 60):
+    d.line([(0, k), (1200, k + 300)], fill=(186, 12, 40), width=18)
+center(d, 170, '8', font(FB, 980), WHITE)
+d.rectangle([110, 1240, 1090, 1252], fill=GOLD)
+center(d, 1290, 'GERRARD', font(FB, 250), WHITE)
+center(d, 1590, 'CAPTAIN  ·  1998 - 2015', font(FS, 58), GOLD)
+im.save(os.path.join(OUT, 'poster-gerrard.png'))
+
+# vinyl sleeves (simple original covers)
+cols = [((24, 24, 28), RED), ((242, 236, 224), (30, 69, 62)), ((30, 69, 62), GOLD), ((200, 16, 46), WHITE), ((52, 72, 110), (246, 235, 97))]
+for i, (bg, fg) in enumerate(cols):
+    im = Image.new('RGB', (400, 400), bg); d = ImageDraw.Draw(im)
+    if i % 2: d.ellipse([60, 60, 340, 340], outline=fg, width=18)
+    else: d.rectangle([0, 250, 400, 290], fill=fg)
+    im.save(os.path.join(OUT, 'sleeve-%d.png' % i))
+
 # football texture (equirectangular): white with black pentagon patches at the 12 icosahedron vertices
 W, H = 1024, 512
 phi = (1 + 5 ** 0.5) / 2

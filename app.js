@@ -343,6 +343,9 @@
   shadeL.position.set(-1.5, 1.65, 2.5); scene.add(shadeL);
   cyl(0.22, 0.22, 0.03, '#2a2a2a', -1.5, 0.015, 2.5);
   cyl(0.3, 0.3, 0.04, '#c39a6b', 0.9, 0.42, 4.0); cyl(0.04, 0.04, 0.4, '#4a3526', 0.9, 0.2, 4.0, null, 8);   // coffee table
+  box(1.5, 0.58, 0.48, '#6e4b30', -3.4, 0.35, 1.6);   // record cabinet + turntable (occluders)
+  box(0.56, 0.12, 0.42, '#2a2522', -3.75, 0.7, 1.6);
+  box(0.46, 0.38, 0.44, '#6e4b30', -2.25, 0.19, 1.75);   // vinyl crate
   var ballR = shade(new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), mat('#f4f4f4')));
   ballR.position.set(-0.25, 0.24, 4.95); scene.add(ballR);
   var bean = shade(new THREE.Mesh(new THREE.SphereGeometry(0.5, 20, 14), mat('#c8102e')));
@@ -1806,7 +1809,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '17';
+  var APP_VERSION = '18';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })

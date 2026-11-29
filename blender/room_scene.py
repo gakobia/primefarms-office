@@ -148,3 +148,37 @@ for f in bm.faces:
         l[uvl].uv = ((math.atan2(c.y, c.x) / (2 * math.pi)) % 1.0, 1.0 - math.acos(max(-1, min(1, c.z))) / math.pi)
 bm.to_mesh(me); bm.free()
 link('ball', me, ballm, None, (-0.25, 0.24, 4.95), smooth=True)
+
+# ---- Gerrard poster (back wall, between the vision board and the bookshelf)
+box(0.93, 1.39, 0.05, mat('#1b1b1b', 0.4), 1.25, 1.9, -6.01, bevel=0.005)
+_gp = os.path.join(HERE, 'art_private', 'poster-gerrard-photo.jpg')   # Gio's own photo, kept out of the repo
+img_plane(_gp if os.path.exists(_gp) else os.path.join(ART, 'poster-gerrard.png'), 0.85, 1.275, 1.25, 1.9, -5.982, rough=0.5, name='poster-gerrard')
+
+# ---- record player corner: cabinet + turntable + crate of vinyls (decor only)
+walnut = mat('#6e4b30', 0.45)
+box(1.5, 0.58, 0.48, walnut, -3.4, 0.35, 1.6, bevel=0.015)
+for px in (-4.08, -2.72):
+    for pz in (1.42, 1.78):
+        cyl(0.025, 0.02, 0.06, RM['black'], px, 0.03, pz, seg=8)
+box(0.02, 0.4, 0.005, mat('#c9a27e', 0.4), -3.4, 0.36, 1.843, bevel=0)          # door gap
+tt = empty('turntable', loc=(-3.75, 0.64, 1.6))
+box(0.56, 0.1, 0.42, mat('#2a2522', 0.35), 0, 0.05, 0, parent=tt, bevel=0.01)
+cyl(0.17, 0.17, 0.02, mat('#0e0e10', 0.25), -0.06, 0.11, 0, parent=tt, seg=48)
+cyl(0.055, 0.055, 0.022, mat('#c8102e', 0.5), -0.06, 0.112, 0, parent=tt, seg=24)
+cyl(0.008, 0.008, 0.03, mat('#d8d8d8', 0.2, 0.8), -0.06, 0.125, 0, parent=tt, seg=8)
+cyl(0.025, 0.025, 0.06, mat('#d8d8d8', 0.2, 0.8), 0.19, 0.13, -0.13, parent=tt, seg=12)
+arm = empty('arm', parent=tt, loc=(0.19, 0.16, -0.13), ry=0.55)
+box(0.012, 0.012, 0.3, mat('#d8d8d8', 0.2, 0.8), 0, 0, 0.15, parent=arm, bevel=0)
+cyl(0.05, 0.05, 0.05, mat('#7a7a7a', 0.4, 0.6), -2.95, 0.665, 1.5, seg=16)        # small speaker
+box(0.22, 0.32, 0.2, mat('#2a2522', 0.5), -2.95, 0.80, 1.6, bevel=0.01)
+cyl(0.06, 0.06, 0.01, mat('#4a4a4a', 0.6), -2.95, 0.84, 1.701, seg=20).rotation_euler = (math.pi / 2, 0, 0)
+crate = empty('crate', loc=(-2.25, 0, 1.75))
+box(0.46, 0.34, 0.03, walnut, 0, 0.17, -0.2, parent=crate, bevel=0.005)
+box(0.46, 0.34, 0.03, walnut, 0, 0.17, 0.2, parent=crate, bevel=0.005)
+box(0.03, 0.34, 0.4, walnut, -0.22, 0.17, 0, parent=crate, bevel=0.005)
+box(0.03, 0.34, 0.4, walnut, 0.22, 0.17, 0, parent=crate, bevel=0.005)
+box(0.46, 0.03, 0.4, walnut, 0, 0.015, 0, parent=crate, bevel=0.005)
+for i in range(5):
+    sl = empty('sleeve', parent=crate, loc=(-0.15 + i * 0.075, 0.2, 0), rx=0.0, ry=math.pi / 2)
+    sl.rotation_euler = (math.pi / 2, -0.12 + i * 0.05, math.pi / 2)
+    img_plane(os.path.join(ART, 'sleeve-%d.png' % i), 0.32, 0.32, 0, 0, 0, rx=0, ry=0, rough=0.7, name='sleeve').parent = sl

@@ -6,3 +6,4 @@ blender/*.blend1
 screenshots/
 img/test.png
 *.log
+blender/art_private/
