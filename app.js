@@ -19,8 +19,10 @@
     'მენტორი':           { color: '#2BB3B1', role: 'Claude',    shape: 'hexagon' }
   };
   var PALETTE = ['#14C16F', '#1E86FC', '#F59312', '#8F59F9', '#D97757', '#E84A8A', '#2BB3B1', '#C9B03A'];
-  var STATUS_LABEL = { working: 'მუშაობს', idle: 'ისვენებს', waiting_user: 'გელოდება', done: 'დაასრულა', error: 'შეცდომა' };
-  var STATUS_COLOR = { working: '#14C16F', idle: '#7d8b85', waiting_user: '#FFA41C', done: '#5fb3ff', error: '#FF4D4F' };
+  var STATUS_LABEL = { working: 'მუშაობს', idle: 'ისვენებს', waiting_user: 'გელოდება', done: 'დაასრულა', error: 'შეცდომა', chat: 'ჩატში გელოდება' };
+  var STATUS_COLOR = { working: '#14C16F', idle: '#7d8b85', waiting_user: '#FFA41C', done: '#5fb3ff', error: '#FF4D4F', chat: '#2BB3B1' };
+  // after a chat message the agent stays at its desk this long, waiting for Gio's next message
+  var CHAT_HOLD_MIN = 5;
   var WAIT = 0xffa41c, ERR = 0xff4d4f;
 
   var params = new URLSearchParams(location.search);
@@ -76,8 +78,14 @@
     return b;
   }
   function effStatus(b, now) {
-    if (b.status === 'working' && b.time && now - b.time > STALE_MS) return 'idle';
-    return b.status;
+    var st = b.status;
+    if (st === 'working' && b.time && now - b.time > STALE_MS) st = 'idle';
+    if (st === 'idle' || st === 'done' || (st === 'working' && b.step === 'ჩატში გპასუხობს…' && now - b.time > 60000)) {
+      var h = (typeof chats !== 'undefined' && chats && chats[b.name]) || [];
+      var last = h.length ? h[h.length - 1].ts : 0;
+      if (last && now - last < CHAT_HOLD_MIN * 60000) return 'chat';
+    }
+    return st;
   }
   function inSpace(b) {
     var personal = b.group === 'Personal' || PERSONAL_NAMES.indexOf(b.name) >= 0;
@@ -603,6 +611,7 @@
     waiting_user: iconTexture('#FFA41C', '#ffffff', '?'),
     error: iconTexture('#FF4D4F', '#ffffff', '!'),
     done: iconTexture('#14C16F', '#ffffff', '✓'),
+    chat: iconTexture('#2BB3B1', '#ffffff', '', 2),
     dots: [0, 1, 2].map(function (k) { return iconTexture('#ffffff', '#7d8b85', '', k); })
   };
 
@@ -710,7 +719,7 @@
       }
       if (!b.vis) buildVisual(b);
       var v = b.vis, desk = SLOTS[Math.min(i, SLOTS.length - 1)];
-      var atDesk = b.eff === 'working' || b.eff === 'waiting_user' || b.eff === 'error';
+      var atDesk = b.eff === 'working' || b.eff === 'waiting_user' || b.eff === 'error' || b.eff === 'chat';
       if (atDesk) {
         v.target.set(desk.bx, 0, desk.bz != null ? desk.bz : desk.sz);
         v.targetRy = desk.ry;               // face the laptop
@@ -733,7 +742,7 @@
       desk.glow.visible = col !== 0x3a3f47; desk.glow.material.color.setHex(col);
       // status bubble + typing hands
       var attn = b.eff === 'waiting_user' || b.eff === 'error';
-      v.kind = b.eff === 'working' ? 'typing' : b.eff === 'done' ? 'done' : attn ? b.eff : 'dots';
+      v.kind = b.eff === 'working' ? 'typing' : b.eff === 'done' ? 'done' : b.eff === 'chat' ? 'chat' : attn ? b.eff : 'dots';
       v.mark.visible = v.kind !== 'typing';
       if (v.kind !== 'typing' && v.kind !== 'dots') v.markMat.map = ICONS[v.kind];
       v.ring.visible = attn;
@@ -1422,6 +1431,7 @@
       changed = chatAdd(String(t.to), { id: String(t.id), who: 'me', text: String(t.text || '').slice(0, 2000), ts: ts, pending: true });
     }
     if (changed && chatWith) renderChat();
+    if (changed) refreshAll();
   }
   function fmtTime(ts) { var d = new Date(ts); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   function renderChat() {
@@ -1694,7 +1704,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '13';
+  var APP_VERSION = '14';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
