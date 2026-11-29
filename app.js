@@ -15,7 +15,8 @@
     'Tommy':             { color: '#1E86FC', role: 'SEO',       shape: 'bubble' },
     'Primefarms ERP':    { color: '#F59312', role: 'ERP',       shape: 'hexagon' },
     'პირადი ფინანსისტი': { color: '#8F59F9', role: 'ფინანსები', shape: 'pill' },
-    'Claude Code':       { color: '#D97757', role: 'კოდი',      shape: 'block' }
+    'Claude Code':       { color: '#D97757', role: 'კოდი',      shape: 'block' },
+    'მენტორი':           { color: '#2BB3B1', role: 'Claude',    shape: 'hexagon' }
   };
   var PALETTE = ['#14C16F', '#1E86FC', '#F59312', '#8F59F9', '#D97757', '#E84A8A', '#2BB3B1', '#C9B03A'];
   var STATUS_LABEL = { working: 'მუშაობს', idle: 'ისვენებს', waiting_user: 'გელოდება', done: 'დაასრულა', error: 'შეცდომა' };
@@ -27,7 +28,7 @@
   // two spaces: the office (also the Lively wallpaper) and Gio's personal room (app only)
   var SPACE = (params.get('space') === 'room' && params.get('wallpaper') !== '1') ? 'room' : 'office';
   document.body.classList.add('space-' + SPACE);
-  var PERSONAL_NAMES = ['პირადი ფინანსისტი'];   // agents that live in the personal room (besides group "Personal")
+  var PERSONAL_NAMES = ['პირადი ფინანსისტი', 'მენტორი'];   // agents that live in the personal room (besides group "Personal")
   var VIEWS = {
     office: { az: -0.55, pol: 0.97, target: [0.4, 1.6, -0.2], scale: 22, fit: 1, img: 'img/office.webp' },
     room:   { az: -0.55, pol: 0.97, target: [0.3, 1.4, -0.3], scale: 17, fit: 0.78, img: 'img/room.webp', bot: 0.8 }
@@ -1693,7 +1694,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '12';
+  var APP_VERSION = '13';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
