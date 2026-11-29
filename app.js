@@ -113,6 +113,7 @@
     if (d.groups && typeof d.groups === 'object') {
       Object.keys(d.groups).forEach(function (n) { ensureBot(n).group = String(d.groups[n]); });
     }
+    if (d.talk && typeof d.talk === 'object') { applyTalk(d.talk, t); return; }
     if (d.team && typeof d.team === 'object') { teamSeenAt = Math.max(teamSeenAt, t); handleMessage(d.team, time); }
     if (d.chat && typeof d.chat === 'object') {
       if (!d.team) teamSeenAt = Math.max(teamSeenAt, t);
@@ -1365,6 +1366,7 @@
     clearTimeout(toastEl._t); toastEl._t = setTimeout(function () { toastEl.classList.remove('on'); }, 2600);
   }
   function openChat(b) {
+    if (!LOCK_VIEW && b) { openChatPanel(b); return; }   // app / browser: chat right here
     var url = b && b.chat;
     if (!url) { toast(b.name + ': ჩატის ბმული ჯერ არ არის'); return; }
     if (/^grokbot:\/\//i.test(url)) {
@@ -1384,6 +1386,83 @@
     });
     return best;
   }
+  // ------------------------------------------------------------ in-app chat
+  // Messages go through the relay as {"talk":{"id","to","from":"Gio","text","ts"}};
+  // a listener on Gio's PC answers with {"talk":{"id","re":<msg id>,"from":<agent>,"text"}}.
+  // History is kept on this device (localStorage) because the relay forgets after 12 h.
+  var CHAT_KEY = 'pf_chat';
+  var chats = (function () { try { return JSON.parse(store(CHAT_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  var chatEl = document.getElementById('chat'), chatLog = document.getElementById('chatLog');
+  var chatInput = document.getElementById('chatInput'), chatName = document.getElementById('chatName');
+  var chatSt = document.getElementById('chatSt'), chatExt = document.getElementById('chatExt'), chatDot = document.getElementById('chatDot');
+  var chatWith = null;
+  function chatSave() {
+    Object.keys(chats).forEach(function (n) { if (chats[n].length > 80) chats[n] = chats[n].slice(-80); });
+    store(CHAT_KEY, JSON.stringify(chats));
+  }
+  function chatAdd(agent, m) {
+    var list = chats[agent] || (chats[agent] = []);
+    for (var i = 0; i < list.length; i++) if (list[i].id === m.id) return false;
+    list.push(m);
+    list.sort(function (a, b) { return a.ts - b.ts; });
+    chatSave();
+    return true;
+  }
+  function applyTalk(t, ts) {
+    if (!t || !t.id) return;
+    var changed = false;
+    if (t.re) {                                     // reply from an agent
+      var agent = String(t.from || '');
+      changed = chatAdd(agent, { id: String(t.id), who: 'bot', text: String(t.text || '').slice(0, 4000), ts: ts, re: String(t.re) });
+      (chats[agent] || []).forEach(function (m) { if (m.id === String(t.re)) m.pending = false; });
+      chatSave();
+      if (changed && chatWith !== agent && t.text) toast(agent + ': ' + String(t.text).slice(0, 80));
+    } else if (t.to) {                              // a message Gio sent (maybe from another device)
+      changed = chatAdd(String(t.to), { id: String(t.id), who: 'me', text: String(t.text || '').slice(0, 2000), ts: ts, pending: true });
+    }
+    if (changed && chatWith) renderChat();
+  }
+  function fmtTime(ts) { var d = new Date(ts); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function renderChat() {
+    if (!chatWith) return;
+    var list = chats[chatWith] || [], now = Date.now();
+    var waiting = list.some(function (m) { return m.who === 'me' && m.pending && now - m.ts < 30 * 60 * 1000; });
+    var html = list.map(function (m) {
+      return '<div class="msg ' + m.who + '">' + esc(m.text) + '<small>' + fmtTime(m.ts) + (m.who === 'me' && m.pending ? ' · გაგზავნილია' : '') + '</small></div>';
+    }).join('');
+    if (waiting) html += '<div class="msg bot typing">' + esc(chatWith) + ' წერს…</div>';
+    chatLog.innerHTML = html || '<div class="cempty">მისწერე ' + esc(chatWith) + '-ს.<br>პასუხს გაგცემს, როცა კომპიუტერი ჩართულია.</div>';
+    chatLog.scrollTop = chatLog.scrollHeight;
+    var b = bots.get(chatWith);
+    chatSt.textContent = waiting ? 'პასუხს ელოდება…' : (b ? STATUS_LABEL[b.eff] || '' : '');
+  }
+  function openChatPanel(b) {
+    chatWith = b.name;
+    chatName.textContent = b.name;
+    chatDot.style.setProperty('--c', b.color);
+    if (b.chat) { chatExt.hidden = false; chatExt.href = b.chat; chatExt.textContent = /^grokbot:/i.test(b.chat) ? 'Grok Bot ↗' : 'Claude ↗'; }
+    else chatExt.hidden = true;
+    chatEl.hidden = false;
+    renderChat();
+    if (!isMobile) chatInput.focus();
+  }
+  document.getElementById('chatClose').addEventListener('click', function () { chatEl.hidden = true; chatWith = null; });
+  document.getElementById('chatForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var text = chatInput.value.trim(); if (!text || !chatWith) return;
+    chatInput.value = '';
+    var id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var msg = { id: id, to: chatWith, from: 'Gio', text: text, ts: Math.floor(Date.now() / 1000), space: SPACE === 'room' ? 'personal' : '' };
+    chatAdd(chatWith, { id: id, who: 'me', text: text, ts: Date.now(), pending: true });
+    renderChat();
+    if (topic === 'demo') {
+      setTimeout(function () { applyTalk({ id: 'r' + id, re: id, from: chatWith, text: 'დემო პასუხი: მივიღე „' + text + '“' }, Date.now()); }, 1200);
+      return;
+    }
+    rtPost({ talk: msg });
+  });
+  setInterval(function () { if (chatWith) renderChat(); }, 60 * 1000);
+
   var drag = null;
   canvas.addEventListener('pointerdown', function (e) {
     if (drag) return;
@@ -1614,7 +1693,7 @@
 
   // self-update: Lively never reloads the page by itself, so check for a new version
   // every 10 minutes and reload when the published version changes
-  var APP_VERSION = '11';
+  var APP_VERSION = '12';
   function checkVersion() {
     if (!/^https?:$/.test(location.protocol)) return;
     fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
